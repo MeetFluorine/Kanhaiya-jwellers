@@ -275,23 +275,15 @@ function renderHome(){
  </div></div></div></section>
 
  <section class="section" id="visit" style="padding-top:10px"><div class="wrap">
- <div class="section-head" data-reveal><p class="eyebrow">Visit the showroom</p><h2>Book an appointment or video call</h2><p>Walk-ins welcome. For bridal viewing, book a slot and we will keep designs ready for you.</p></div>
+ <div class="section-head" data-reveal><p class="eyebrow">Visit the showroom</p><h2>Plan your <em class="accent">visit</em></h2><p>Walk-ins are welcome. Find us on Jaynagar Road, Ladniya — call or WhatsApp before you come and we will keep designs ready for you.</p></div>
  <div class="visit-grid">
- <div>
- <div class="map-box"><div class="map-pin"><div class="label">${esc(SHOP.shortName)} · Jaynagar Road</div><div class="dot"></div></div></div>
- <div class="card" style="margin-top:16px"><h3>Showroom</h3>
- <p class="muted" style="line-height:1.7;margin:8px 0"><strong style="color:var(--ink)">${esc(SHOP.name)}</strong><br>${esc(SHOP.address)}<br>Owner: ${esc(SHOP.owner)}<br>Timing: ${esc(SHOP.timing)}<br>WhatsApp: <strong style="color:var(--ink)">${SHOP.whatsapp}</strong> · Mobile: <strong style="color:var(--ink)">${SHOP.mobile2}</strong></p>
- <a class="btn small" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(SHOP.name+", "+SHOP.address)}">Get Directions</a></div>
- </div>
- <form class="card" id="visitForm"><h3>Book appointment / video call</h3>
- <div style="margin-top:14px">
- <div class="form-grid-2">
- <div class="field"><label>Your name</label><input name="name" required placeholder="Full name"></div>
- <div class="field"><label>Mobile number</label><input name="phone" required inputmode="tel" placeholder="10-digit mobile"></div></div>
- <div class="form-grid-2"><div class="field"><label>Type</label><select name="type"><option>Showroom visit</option><option>Video call</option><option>Bridal consultation</option><option>Old gold exchange</option></select></div><div class="field"><label>Preferred date</label><input name="date" type="date" required></div></div>
- <div class="field"><label>What are you looking for? (optional)</label><textarea name="want" rows="2" placeholder="e.g. Bridal necklace set under ₹3 lakh"></textarea></div>
- <button class="btn gold" type="submit" style="width:100%;padding:13px">Request Appointment</button>
- </div></form>
+ <div class="map-box"><iframe title="Map — ${esc(SHOP.name)}, Jaynagar Road, Ladniya" src="https://www.google.com/maps?q=${encodeURIComponent(SHOP.name+", Jaynagar Road, Ladniya, Madhubani, Bihar 847232")}&output=embed" loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe></div>
+ <div class="card"><h3>Showroom</h3>
+ <p class="muted" style="line-height:1.7;margin:8px 0"><strong style="color:var(--ink)">${esc(SHOP.name)}</strong><br>${esc(SHOP.address)} — 847232<br>Owner: ${esc(SHOP.owner)}<br>Timing: ${esc(SHOP.timing)}<br>WhatsApp: <strong style="color:var(--ink)">${SHOP.whatsapp}</strong> · Mobile: <strong style="color:var(--ink)">${SHOP.mobile2}</strong></p>
+ <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
+ <a class="btn gold" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(SHOP.name+", Jaynagar Road, Ladniya, Madhubani, Bihar 847232")}">Get Directions</a>
+ <a class="btn wa" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, I am planning to visit the shop. Please share today's timing.")}">WhatsApp Us</a>
+ <a class="btn" href="tel:+91${SHOP.mobile2}">Call the Shop</a></div></div>
  </div></div></section>
  </main>`+footer();
  initMotion();
@@ -302,8 +294,6 @@ function renderHome(){
   $("#schemeTotal").textContent=inr(a*m);
   $("#schemeGrams").textContent=r.k22?(a*m/r.k22).toFixed(2):"—"};
  $("#schemeAmt").oninput=calcScheme;$("#schemeMonths").oninput=calcScheme;
- $("#visitForm").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
-  window.open(waLink(SHOP.whatsapp,`Namaste, I am ${f.name} (${f.phone||""}). ${f.type||"Showroom visit"}${f.date?" on "+f.date:""} — I want to see: ${f.want||"jewellery"}.`)," _blank".trim())};
 }
 
 function customerPage(c,balance,totalPurchases,totalPaid,inv,pays,girvi,schemes){
@@ -815,7 +805,7 @@ function viewPortfolio(){
  <div class="table-wrap"><table><tr><th>Item</th><th>Category</th><th>Purity</th><th>Qty</th><th>Rate</th><th>Status</th></tr>
  ${list.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.category)}</td><td>${esc(x.purity||"-")}</td><td>${x.qty}</td><td class="num">${inr(x.rate)}</td><td><span class="badge ${x.qty>0?"ok":"bad"}">${x.qty>0?"In stock":"Out of stock"}</span></td></tr>`).join("")||'<tr><td colspan="6">No stock items yet. Add them in Stock & Tags.</td></tr>'}</table></div></div>
  <div class="grid" style="margin-top:16px">
- <div class="card"><h3 style="margin-top:0">Enquiries &amp; appointments</h3><p class="muted">Website enquiries and appointment requests arrive on the shop WhatsApp (${SHOP.whatsapp}) with the customer's name, mobile and what they want to see.</p>
+ <div class="card"><h3 style="margin-top:0">Enquiries</h3><p class="muted">Website enquiries arrive on the shop WhatsApp (${SHOP.whatsapp}) with the customer's name, mobile and what they want to see.</p>
  <a class="btn whatsapp" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, website enquiry check.")}">Open Shop WhatsApp</a></div>
  <div class="card"><h3 style="margin-top:0">Website settings</h3><p class="muted">WhatsApp number (public): <strong>${SHOP.whatsapp}</strong><br>Today's 22K rate: <strong class="num">${db.rates.k22?inr(db.rates.k22)+" / g":"Not set"}</strong><br>Offer banner: not set.</p>
  <button class="btn gold" onclick="document.querySelector('[data-tab=settings]').click()">Update Rates in Settings</button></div></div>`;
