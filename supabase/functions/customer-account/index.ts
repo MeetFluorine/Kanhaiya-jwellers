@@ -2,7 +2,11 @@
 //
 // Accepts a customer's long public_token (POST JSON { token } or GET ?token=),
 // looks it up server-side with the service-role key, and returns ONLY that one
-// customer's account summary. Customers/invoices are never opened to anon/RLS
+// customer's account summary. With { token, invoice_no } it returns ONLY that
+// one invoice (items + payments) for the private invoice link
+// (#/c/<token>/invoice/<no>) — a few KB, no PDF is stored anywhere; the
+// customer's browser renders and downloads the PDF locally.
+// Customers/invoices are never opened to anon/RLS
 // for this; the token is the credential, so keep links private.
 //
 // Deploy note: callers should send the anon/publishable key in the apikey /
@@ -165,15 +169,23 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   // --- Extract token: POST { token } or GET ?token= -----------------------
   let token: unknown = null;
+  let invoiceNo: unknown = null;
   if (req.method === "GET") {
-    token = new URL(req.url).searchParams.get("token");
+    const params = new URL(req.url).searchParams;
+    token = params.get("token");
+    invoiceNo = params.get("invoice_no");
   } else {
     try {
       const body = await req.json();
       token = body?.token;
+      invoiceNo = body?.invoice_no;
     } catch {
       return jsonResponse({ error: "Invalid request" }, 400);
     }
+  }
+  if (invoiceNo !== null && invoiceNo !== undefined &&
+      (typeof invoiceNo !== "string" || !invoiceNo.trim() || invoiceNo.length > 40)) {
+    return jsonResponse({ error: "Invalid request" }, 400);
   }
 
   if (typeof token !== "string" || token.trim().length < MIN_TOKEN_LENGTH) {
@@ -223,6 +235,123 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   const customerId = customer.id;
+
+  // --- Invoice mode: one invoice for this customer only --------------------
+  if (typeof invoiceNo === "string" && invoiceNo.trim()) {
+    const { data: invoice, error: invoiceError } = await supabase
+      .from("invoices")
+      .select(
+        "id,invoice_no,customer_name,customer_phone,customer_address," +
+          "taxable_amount,cgst_amount,sgst_amount,round_off,grand_total," +
+          "amount_paid,payment_mode,status,created_at",
+      )
+      .eq("customer_id", customerId)
+      .eq("invoice_no", invoiceNo.trim())
+      .is("deleted_at", null)
+      .in("status", ["issued", "cancelled"])
+      .maybeSingle();
+
+    if (invoiceError) {
+      console.error("customer-account: invoice lookup failed", invoiceError);
+      return jsonResponse({ error: "Server error" }, 500);
+    }
+    if (!invoice) {
+      return jsonResponse({ error: "Not found" }, 404);
+    }
+
+    const [itemsResult, invoicePaymentsResult] = await Promise.all([
+      supabase
+        .from("invoice_items")
+        .select(
+          "stock_item_id,description,hsn,qty,rate,weight_grams,purity," +
+            "making_charge,gst_percent,amount",
+        )
+        .eq("invoice_id", invoice.id)
+        .limit(50),
+      supabase
+        .from("payments")
+        .select("amount,mode,created_at")
+        .eq("customer_id", customerId)
+        .eq("invoice_id", invoice.id)
+        .is("deleted_at", null)
+        .order("created_at", { ascending: true })
+        .limit(50),
+    ]);
+
+    if (itemsResult.error || invoicePaymentsResult.error) {
+      console.error(
+        "customer-account: invoice detail query failed",
+        itemsResult.error ?? invoicePaymentsResult.error,
+      );
+      return jsonResponse({ error: "Server error" }, 500);
+    }
+
+    // HUID lives on the stock tag; fetch only the tagged pieces on this bill.
+    const stockIds = [
+      ...new Set(
+        (itemsResult.data ?? [])
+          .map((item) => item.stock_item_id)
+          .filter((id) => typeof id === "string" && id),
+      ),
+    ];
+    const huidByStockId = new Map<string, string>();
+    if (stockIds.length > 0) {
+      const { data: stockRows, error: stockError } = await supabase
+        .from("stock_items")
+        .select("id,huid")
+        .in("id", stockIds)
+        .limit(50);
+      if (stockError) {
+        console.error("customer-account: stock HUID query failed", stockError);
+        return jsonResponse({ error: "Server error" }, 500);
+      }
+      for (const row of stockRows ?? []) {
+        if (row.huid) huidByStockId.set(row.id, row.huid);
+      }
+    }
+
+    return jsonResponse({
+      customer: {
+        name: customer.name,
+        phone: customer.phone,
+        address: customer.address,
+      },
+      invoice: {
+        invoice_no: invoice.invoice_no,
+        customer_name: invoice.customer_name,
+        customer_phone: invoice.customer_phone,
+        customer_address: invoice.customer_address,
+        taxable_amount: toNumber(invoice.taxable_amount),
+        cgst_amount: toNumber(invoice.cgst_amount),
+        sgst_amount: toNumber(invoice.sgst_amount),
+        round_off: toNumber(invoice.round_off),
+        grand_total: toNumber(invoice.grand_total),
+        amount_paid: toNumber(invoice.amount_paid),
+        payment_mode: invoice.payment_mode,
+        status: invoice.status,
+        created_at: invoice.created_at,
+        items: (itemsResult.data ?? []).map((item) => ({
+          description: item.description,
+          hsn: item.hsn,
+          qty: toNumber(item.qty),
+          rate: toNumber(item.rate),
+          weight_grams: toNumber(item.weight_grams),
+          purity: item.purity,
+          making_charge: toNumber(item.making_charge),
+          gst_percent: toNumber(item.gst_percent),
+          amount: toNumber(item.amount),
+          huid: item.stock_item_id
+            ? huidByStockId.get(item.stock_item_id) ?? null
+            : null,
+        })),
+      },
+      payments: (invoicePaymentsResult.data ?? []).map((pay) => ({
+        amount: toNumber(pay.amount),
+        mode: pay.mode,
+        created_at: pay.created_at,
+      })),
+    });
+  }
 
   // --- Scoped reads for this customer only (all capped) ---------------------
   const [

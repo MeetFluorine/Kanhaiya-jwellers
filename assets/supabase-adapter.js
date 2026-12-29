@@ -170,6 +170,15 @@
         body: JSON.stringify({ token })
       });
     },
+    // One invoice only (private link #/c/<token>/invoice/<no>): a few KB,
+    // no PDF stored anywhere — the browser renders/downloads it locally.
+    customerInvoice(token, invoiceNo) {
+      return req("/functions/v1/customer-account", {
+        method: "POST",
+        headers: { apikey: SB.anonKey, Authorization: "Bearer " + SB.anonKey },
+        body: JSON.stringify({ token, invoice_no: invoiceNo })
+      });
+    },
     // Owner-initiated backup export: sequential 50-row pages, needed tables.
     // Runs only on button click — never on a timer.
     async exportTable(table, select) {

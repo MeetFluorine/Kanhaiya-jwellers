@@ -509,6 +509,18 @@ html.js-reveal [data-reveal].revealed{opacity:1;transform:none;transition:opacit
 .bill-item-foot select{width:64px;min-height:34px;padding:5px 6px;font-size:13.5px}
 .bill-item-foot span{margin-left:auto;font-weight:700;color:var(--navy);text-align:right}
 .bill-add-item{width:100%;border:1.5px dashed var(--gold);background:var(--gold-soft);color:var(--navy);font-weight:800}
+.bill-line{display:flex;align-items:center;gap:12px;padding:11px 14px;margin-bottom:9px;border:1px solid var(--line);border-radius:12px;background:#fff}
+.bill-line-no{flex:0 0 26px;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--gold-soft);color:var(--navy);font-weight:800;font-size:13px}
+.bill-line-main{flex:1;min-width:0;display:grid;gap:1px}
+.bill-line-main b{font-size:15px;color:var(--navy);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bill-line-main small{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bill-line-amt{font-size:16px;color:var(--navy);white-space:nowrap}
+.bill-icon-btn{flex:0 0 36px;width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:#fff;color:var(--gold);display:grid;place-items:center;cursor:pointer;font-size:19px;line-height:1;transition:all .15s}
+.bill-icon-btn svg{width:17px;height:17px}
+.bill-icon-btn:hover{border-color:var(--gold);background:var(--gold-soft)}
+.bill-icon-btn.danger{color:#b3261e}
+.bill-icon-btn.danger:hover{border-color:#e5b4b0;background:#fdf0ef}
+@media(max-width:640px){.bill-line{gap:9px;padding:10px 11px}.bill-line-amt{font-size:15px}.bill-icon-btn{flex-basis:34px;width:34px;height:34px}}
 .bill-offline{display:flex;gap:8px;align-items:center;margin:12px 0 0;text-transform:none;letter-spacing:0;font-size:13px;font-weight:600}
 .bill-offline input{width:auto;min-height:0}
 .bill-expand{border:1px solid var(--line);border-radius:12px;padding:13px 15px;margin-bottom:10px;background:#fff}
@@ -550,3 +562,116 @@ html.js-reveal [data-reveal].revealed{opacity:1;transform:none;transition:opacit
  .bill-actions-row{grid-template-columns:1fr 1fr}
  .pay-mode{min-height:44px;font-size:14px}
 }
+
+/* ===== Tax invoice — exact design from invoice-SGJ-2026-1042.html =====
+   Same layout, colours, fonts and spacing; only real KJ data/logo. */
+.inv-page{margin:0;background:#f7f5f0;padding:26px 14px 40px;font-family:Manrope,Arial,sans-serif;min-height:100vh}
+.inv-wrap{max-width:820px;margin:0 auto}
+.inv-back{display:inline-block;margin-bottom:12px;font-size:13.5px;font-weight:800;color:#0d1b33}
+.inv-back:hover{color:#b8912a}
+.inv-bar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.inv-bar b{color:#0d1b33}
+.inv-bar span{display:block;font-size:12.5px;color:#68738c;font-weight:600}
+.inv-bar button{background:linear-gradient(135deg,#e6c65c,#b8912a);border:0;color:#241a02;font-weight:800;padding:12px 20px;border-radius:10px;cursor:pointer;font-size:14px;font-family:Manrope,Arial,sans-serif}
+.inv-bar-btns{display:flex;gap:8px;flex-wrap:wrap}
+.inv-bar button.inv-close{background:#0d1b33;color:#e6c65c}
+.inv-private-note{text-align:center;font-size:12.5px;color:#68738c;margin:16px 0 0}
+.inv-preview-overlay{position:fixed;inset:0;z-index:100;overflow:auto;background:rgba(13,27,51,.55);padding:26px 14px 40px;font-family:Manrope,Arial,sans-serif}
+.inv-pdf-stage{position:fixed;left:-10000px;top:0;width:820px;background:#fff}
+.inv-view-link{display:block;font-size:12.5px;font-weight:800;color:#b8912a;margin-top:2px}
+.inv-sheet{background:#fff;color:#17233c;font-family:Manrope,'Segoe UI',Arial,sans-serif;border:1px solid #e5dfd2;border-radius:6px;box-shadow:0 18px 50px rgba(13,27,51,.18);overflow:hidden;text-align:left}
+.inv-strip{height:8px;background:linear-gradient(90deg,#0d1b33,#b8912a 55%,#e6c65c)}
+.inv-body{padding:30px 36px 26px}
+.inv-head{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;border-bottom:2px solid #b8912a;padding-bottom:18px}
+.inv-brand{display:flex;gap:14px;align-items:flex-start;min-width:260px}
+.inv-logo{width:58px;height:58px;flex:none;border:2px solid #b8912a;background:#f6ecd2;border-radius:50%;display:grid;place-items:center;font-family:'Cormorant Garamond',Georgia,serif;font-size:30px;font-weight:700;color:#b8912a;overflow:hidden}
+.inv-logo img{width:100%;height:100%;object-fit:contain;padding:4px;box-sizing:border-box;background:#fff}
+.inv-shop{font-family:'Cormorant Garamond',Georgia,serif;font-size:31px;font-weight:700;color:#0d1b33;line-height:1.05}
+.inv-sub{font-size:12px;color:#68738c;line-height:1.65;margin-top:4px}
+.inv-sub b{color:#17233c}
+.inv-title{text-align:right}
+.inv-title .t{display:inline-block;background:#0d1b33;color:#e6c65c;font-weight:800;letter-spacing:.22em;font-size:15px;padding:8px 16px;border-radius:6px}
+.inv-title .orig{display:block;font-size:11px;color:#68738c;margin-top:7px;letter-spacing:.08em;text-transform:uppercase;font-weight:700}
+.inv-title .no{font-size:14px;margin-top:8px;line-height:1.7}
+.inv-title .no b{color:#0d1b33}
+.inv-meta{display:flex;gap:16px;flex-wrap:wrap;margin:18px 0}
+.inv-box{flex:1;min-width:230px;border:1px solid #e5dfd2;border-radius:10px;padding:13px 16px;background:#fdfbf6}
+.inv-box h4{margin:0 0 7px;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:#b8912a}
+.inv-box .nm{font-size:17px;font-weight:800;color:#0d1b33}
+.inv-box p{margin:2px 0;font-size:12.5px;color:#68738c;line-height:1.6}
+.inv-box p b{color:#17233c}
+.inv-table{width:100%;border-collapse:collapse;font-size:12.5px;table-layout:fixed}
+.inv-table th{background:#0d1b33;color:#e6c65c;text-align:left;font-size:10px;letter-spacing:.09em;text-transform:uppercase;padding:10px 8px;border:0}
+.inv-table th.r,.inv-table td.r{text-align:right}
+.inv-table td{padding:11px 8px;border-bottom:1px solid #e5dfd2;vertical-align:top;font-variant-numeric:tabular-nums;white-space:nowrap}
+.inv-table td:first-child{white-space:normal}
+.inv-table tr:nth-child(even) td{background:#fdfbf6}
+.inv-table .it{font-weight:800;color:#0d1b33;font-size:13.5px}
+.inv-table .sm{display:block;font-size:11px;color:#68738c;font-weight:600;margin-top:2px}
+.inv-table .amt{font-weight:800;color:#0d1b33;white-space:nowrap}
+.inv-lower{display:flex;gap:22px;flex-wrap:wrap;margin-top:20px;align-items:flex-start}
+.inv-left{flex:1.25;min-width:270px}
+.inv-words{border:1px dashed #b8912a;background:#f6ecd2;border-radius:10px;padding:12px 15px;font-size:13px;line-height:1.6}
+.inv-words small{display:block;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8a5f00;font-weight:800;margin-bottom:3px}
+.inv-pay{margin-top:14px;font-size:13px}
+.inv-pay h4{margin:0 0 6px;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:#b8912a}
+.inv-pay .row{display:flex;justify-content:space-between;gap:16px;padding:4px 0;border-bottom:1px dotted #e5dfd2;max-width:360px}
+.inv-pay .row b{font-variant-numeric:tabular-nums}
+.inv-totals{flex:1;min-width:270px;max-width:380px;margin-left:auto;border:1px solid #e5dfd2;border-radius:12px;overflow:hidden}
+.inv-totals .row{display:flex;justify-content:space-between;gap:18px;padding:9px 16px;font-size:13.5px;border-bottom:1px solid #f0ead9}
+.inv-totals .row span{color:#68738c}
+.inv-totals .row b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.inv-totals .row .neg{color:#177245}
+.inv-totals .grand{background:#0d1b33;color:#fff;border-bottom:0;padding:14px 16px;align-items:center}
+.inv-totals .grand span{color:#e6c65c;font-weight:800;letter-spacing:.1em;text-transform:uppercase;font-size:12px}
+.inv-totals .grand b{font-size:23px;color:#e6c65c}
+.inv-foot{display:flex;gap:22px;flex-wrap:wrap;margin-top:24px;border-top:1px solid #e5dfd2;padding-top:16px}
+.inv-terms{flex:1.4;min-width:270px;font-size:11.5px;color:#68738c;line-height:1.65}
+.inv-terms h4{margin:0 0 5px;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:#b8912a}
+.inv-terms ol{margin:0;padding-left:16px}
+.inv-sign{flex:1;min-width:220px;text-align:right;font-size:12.5px;color:#68738c}
+.inv-sign .for{color:#0d1b33;font-weight:800;font-size:13.5px}
+.inv-sign .line{margin:44px 0 6px auto;width:200px;border-top:1.5px solid #17233c}
+.inv-thanks{margin-top:20px;background:linear-gradient(135deg,#fdfbf6,#f6ecd2);border:1px solid #e5dfd2;border-radius:10px;text-align:center;padding:13px 16px}
+.inv-thanks b{font-family:'Cormorant Garamond',Georgia,serif;font-size:20px;color:#0d1b33;display:block}
+.inv-thanks span{font-size:11.5px;color:#68738c}
+@media(max-width:640px){
+ .inv-body{padding:20px 12px}.inv-shop{font-size:25px}.inv-title{text-align:left}
+ .inv-table{font-size:9.5px}.inv-table th{font-size:7.5px;letter-spacing:0;padding:8px 3px;overflow-wrap:anywhere}
+ .inv-table td{padding:8px 3px;white-space:normal;overflow-wrap:anywhere}
+ .inv-table .amt{white-space:nowrap;font-size:9px}.inv-table .sm{font-size:8.5px}.inv-table .it{font-size:10.5px}
+ .inv-totals{max-width:none;margin-left:0}.inv-sign{text-align:left}.inv-sign .line{margin-left:0}
+ .inv-bar button{padding:11px 14px;font-size:13px}
+}
+@page{size:A4;margin:10mm}
+@media print{
+ body>*{display:none!important}
+ #print-area{display:block!important}
+ .inv-sheet{box-shadow:none;border:0;border-radius:0}
+ .inv-body{padding:6px 2px}
+ .no-print{display:none!important}
+}
+
+/* Billing: summary + Save/Preview/Download/WhatsApp stick together as one
+   unit on scroll — buttons can never slide under the summary. */
+.bill-side{position:relative;align-self:stretch}
+.bill-sticky{position:sticky;top:24px;display:grid;gap:16px;align-content:start;z-index:5;max-height:calc(100vh - 48px);overflow-y:auto;scrollbar-width:thin}
+.bill-summary-card{position:static}
+.bill-action-card{padding:16px}
+.bill-action-card .bill-actions{margin-top:0}
+.bill-wa{width:100%;min-height:50px;font-size:15.5px;font-weight:800}
+@media(max-width:1080px){
+ .bill-side{order:2;align-self:start}
+ .bill-sticky{top:12px;max-height:none;overflow:visible}
+}
+@media(max-width:640px){
+ .bill-sticky{top:64px;max-height:calc(100vh - 76px);overflow-y:auto}
+ .bill-summary-card{padding:16px}
+ .bill-action-card{padding:12px}
+}
+/* Long KJ shop name: keep TAX INVOICE block on the right like the reference */
+.inv-head{flex-wrap:nowrap}
+.inv-brand{min-width:0;flex:1}
+.inv-title{flex:none}
+.inv-preview-overlay .inv-bar{background:#f7f5f0;padding:12px 14px;border-radius:12px}
+@media(max-width:640px){.inv-head{flex-wrap:wrap}.inv-brand{min-width:260px}}

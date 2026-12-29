@@ -124,12 +124,13 @@ async function loadAdminData(){
   api.list("shop_settings",{select:"rate_24k,rate_22k,rate_18k,rate_silver,rate_updated_at",id:"eq.1",limit:1})
  ]);
  const invIds=invoices.map(i=>i.id);
- const items=invIds.length?await api.list("invoice_items",{select:"invoice_id,stock_item_id,description,hsn,qty,rate,weight_grams,purity,gst_percent,amount",invoice_id:"in.("+invIds.join(",")+")",limit:L}):[];
- const itemsBy={};items.forEach(x=>{(itemsBy[x.invoice_id]=itemsBy[x.invoice_id]||[]).push({stockId:x.stock_item_id||"",description:x.description,hsn:x.hsn,qty:num(x.qty),rate:num(x.rate),gst:num(x.gst_percent),weight:x.weight_grams||"",purity:x.purity||"",amount:num(x.amount)})});
+ const items=invIds.length?await api.list("invoice_items",{select:"invoice_id,stock_item_id,description,hsn,qty,rate,weight_grams,purity,making_charge,gst_percent,amount",invoice_id:"in.("+invIds.join(",")+")",limit:L}):[];
+ const stockById={};stock.forEach(x=>stockById[x.id]=x);
+ const itemsBy={};items.forEach(x=>{(itemsBy[x.invoice_id]=itemsBy[x.invoice_id]||[]).push({stockId:x.stock_item_id||"",description:x.description,hsn:x.hsn,qty:num(x.qty),rate:num(x.rate),gst:num(x.gst_percent),weight:x.weight_grams||"",purity:x.purity||"",making:num(x.making_charge),huid:(stockById[x.stock_item_id]||{}).huid||"",amount:num(x.amount)})});
  const invNo={};invoices.forEach(i=>invNo[i.id]=i.invoice_no);
  db.customers=customers.map(c=>({id:c.id,name:c.name,phone:c.phone||"",address:c.address||"",token:c.public_token,deleted:!!c.deleted_at}));
  db.stock=stock.map(x=>({id:x.id,sku:x.sku||"",name:x.name,category:x.category,purity:x.purity||"",huid:x.huid||"",hsn:x.hsn,weight:num(x.weight_grams),qty:num(x.qty),rate:num(x.rate),gst:num(x.gst_percent),thumb:x.photo_thumb_url||"",deleted:!!x.deleted_at}));
- db.invoices=invoices.map(i=>({id:i.id,no:i.invoice_no,date:String(i.created_at).slice(0,10),customerId:i.customer_id,customerName:i.customer_name,phone:i.customer_phone||"",address:i.customer_address||"",items:itemsBy[i.id]||[],taxable:num(i.taxable_amount),cgst:num(i.cgst_amount),sgst:num(i.sgst_amount),round:num(i.round_off),total:num(i.grand_total),paid:num(i.amount_paid),paymentMode:i.payment_mode||"",status:i.status,deleted:!!i.deleted_at})).reverse();
+ db.invoices=invoices.map(i=>({id:i.id,no:i.invoice_no,date:String(i.created_at).slice(0,10),createdAt:i.created_at,customerId:i.customer_id,customerName:i.customer_name,phone:i.customer_phone||"",address:i.customer_address||"",items:itemsBy[i.id]||[],taxable:num(i.taxable_amount),cgst:num(i.cgst_amount),sgst:num(i.sgst_amount),round:num(i.round_off),total:num(i.grand_total),paid:num(i.amount_paid),paymentMode:i.payment_mode||"",status:i.status,deleted:!!i.deleted_at})).reverse();
  db.payments=payments.filter(x=>!x.deleted_at).map(x=>({id:x.id,customerId:x.customer_id,invoiceNo:invNo[x.invoice_id]||"Khata payment",amount:num(x.amount),mode:x.mode||"",date:String(x.created_at).slice(0,10),note:x.note||""})).reverse();
  db.girvi=girvi.map(g=>({id:g.id,customerId:g.customer_id,customerName:g.customer_name,item:g.item_description,weight:num(g.weight_grams),loan:num(g.loan_amount),interest:num(g.interest_percent_monthly),due:g.due_date||"",status:g.status,deleted:!!g.deleted_at}));
  db.schemes=schemes.map(x=>({id:x.id,customerId:x.customer_id,customerName:x.customer_name,monthly:num(x.monthly_amount),totalMonths:x.months_total,paidMonths:x.months_paid,nextDue:x.next_due_date||"",status:x.status,deleted:!!x.deleted_at}));
@@ -157,6 +158,190 @@ function amountWords(n){
 }
 function waLink(phone,text){const p=String(phone||"").replace(/\D/g,"");const full=p.length===10?"91"+p:p;return "https://wa.me/"+full+"?text="+encodeURIComponent(text)}
 function customerLink(c){return location.origin+location.pathname+"#/c/"+c.token}
+
+function invoiceLink(c,invoiceNo){return customerLink(c)+"/invoice/"+encodeURIComponent(invoiceNo)}
+function waInvoiceText(i,c){
+ const link=c&&c.token?invoiceLink(c,i.no):"";
+ return `Namaste ${i.customerName},\n\nThank you for shopping at ${SHOP.name}.\n\nInvoice No.: ${i.no}\nInvoice Total: ${inr(i.total)}\nPaid: ${inr(i.paid)}\nBalance (Khata): ${inr(Math.max(0,i.total-i.paid))}`+
+ (link?`\n\nView / download your tax invoice:\n${link}`:"")+
+ `\n\n${SHOP.name}\n${SHOP.address}\nPhone / WhatsApp: ${SHOP.whatsapp}\n\nThank you.`;
+}
+function openWhatsAppInvoice(i,c,tab){
+ const url=waLink(i.phone||(c&&c.phone),waInvoiceText(i,c));
+ if(tab&&!tab.closed){tab.location.href=url}else window.open(url,"_blank");
+}
+function invDateLabel(i){
+ const raw=i.createdAt||i.date||today();
+ const d=new Date(raw);
+ if(isNaN(d))return esc(raw);
+ const date=d.toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric",timeZone:"Asia/Kolkata"});
+ if(!String(raw).includes("T"))return date;
+ const time=d.toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit",hour12:true,timeZone:"Asia/Kolkata"}).toLowerCase();
+ return date+" · "+time;
+}
+function purityLabel(p){
+ p=String(p||"").trim();
+ if(p==="22K")return "22K (916)";
+ if(p==="18K")return "18K (750)";
+ if(p==="24K")return "24K (999)";
+ return p||"—";
+}
+function invoiceModel(i){
+ const raw=i.items||[];
+ const isAdj=x=>x.category==="discount"||x.category==="exchange"||Number(x.amount)<0;
+ const items=raw.filter(x=>!isAdj(x));
+ let discount=0,exchange=0,exchangeWeight=0,exchangeRate=0;
+ const hasAdj=raw.some(isAdj);
+ if(!hasAdj){discount=Number(i.discount)||0;exchange=Number(i.exchange)||0;
+  exchangeWeight=Number(i.exchangeWeight)||0;exchangeRate=Number(i.exchangeRate)||0}
+ raw.filter(isAdj).forEach(x=>{
+  const amt=Math.abs(Number(x.amount)||0);
+  if(x.category==="exchange"||/old gold/i.test(x.description||"")){
+   exchange+=amt;exchangeWeight=Number(x.weight)||Number(x.qty)||exchangeWeight;
+   exchangeRate=Math.abs(Number(x.rate))||exchangeRate;
+  }else discount+=amt;
+ });
+ const subtotal=items.reduce((a,x)=>a+(Number(x.amount)||0),0);
+ const taxable=i.taxable!=null?Number(i.taxable):subtotal-discount-exchange;
+ if(!discount&&!exchange&&items.length&&subtotal-taxable>0.009)discount=subtotal-taxable;
+ const cgst=Number(i.cgst)||0,sgst=Number(i.sgst)||0;
+ const total=Number(i.total)||0,paid=Number(i.paid)||0;
+ const itemGst=Math.max(0,...items.map(x=>Number(x.gst)||0));
+ const gstRate=itemGst?itemGst/2:(taxable>0?cgst/taxable*100:1.5);
+ let breakdown={};
+ if(i.paymentBreakdown)breakdown={...i.paymentBreakdown};
+ else if(i.payments&&i.payments.length)i.payments.forEach(p=>{const m=String(p.mode||"").toLowerCase();if(["cash","upi","card"].includes(m))breakdown[m]=(breakdown[m]||0)+(Number(p.amount)||0)});
+ else if(paid>0&&["cash","upi","card"].includes(i.paymentMode))breakdown[i.paymentMode]=paid;
+ const goldItem=items.find(x=>Number(x.weight)>0&&/gold|22K|18K|24K/i.test((x.category||"")+" "+(x.purity||"")+" "+(x.description||"")));
+ const goldRate=goldItem?Number(goldItem.rate)||0:(db.rates.k22||0);
+ return {items,discount,exchange,exchangeWeight,exchangeRate,subtotal,taxable,cgst,sgst,
+  gstRateLabel:String(Math.round(gstRate*100)/100),round:Number(i.round)||0,total,paid,
+  balance:Math.max(0,total-paid),breakdown,goldRate};
+}
+function invoiceSheetHTML(i){
+ const m=invoiceModel(i);
+ const payLabel={cash:"Cash",upi:"UPI",card:"Card",mixed:"Cash + UPI + Card",credit:"Credit (Khata)"};
+ const modeText=Object.keys(m.breakdown).filter(k=>m.breakdown[k]>0).length?Object.keys(m.breakdown).filter(k=>m.breakdown[k]>0).map(k=>payLabel[k]).join(" + "):(payLabel[i.paymentMode]||i.paymentMode||"—");
+ const rows=m.items.map((x,idx)=>{
+  const qty=Number(x.qty)||0,weight=Number(x.weight)||0,making=Number(x.making)||0;
+  const metal=weight>0||!!x.purity;
+  const sub=metal?"BIS Hallmarked":"HSN "+esc(x.hsn||"—");
+  const makingPerGram=making>0&&weight>0&&qty>0?making/(qty*weight):0;
+  return `<tr><td><span class="it">${idx+1}. ${esc(x.description)}</span><span class="sm">${sub}</span></td>
+  <td>${esc(purityLabel(x.purity))}</td>
+  <td class="r">${weight?((qty*weight).toFixed(3)+" g"):(qty+" pc")}<span class="sm">${weight?("Net "+(qty*weight).toFixed(3)+" g"):("Qty "+qty)}</span></td>
+  <td class="r">${inr(x.rate)}<span class="sm">${metal?"per gram":"per piece"}</span></td>
+  <td class="r">${makingPerGram?inr(makingPerGram):inr(making)}<span class="sm">${makingPerGram?"per gram":"total"}</span></td>
+  <td class="r">—</td><td>${esc(x.huid||"—")}</td>
+  <td class="r amt">${inr(x.amount)}</td></tr>`;
+ }).join("");
+ const payRows=["cash","upi","card"].filter(k=>m.breakdown[k]>0)
+  .map(k=>`<div class="row"><span>${payLabel[k]}</span><b>${inr(m.breakdown[k])}</b></div>`).join("")+
+  ((!Object.keys(m.breakdown).length&&m.paid>0)?`<div class="row"><span>${esc(modeText)}</span><b>${inr(m.paid)}</b></div>`:"");
+ return `<div class="inv-sheet"><div class="inv-strip"></div><div class="inv-body">
+ <div class="inv-head"><div class="inv-brand">
+ <div class="inv-logo"><img src="assets/logo-mark.png?v=20261230g" alt="${esc(SHOP.name)} logo"></div>
+ <div><div class="inv-shop">${esc(SHOP.name)}</div>
+ <div class="inv-sub">${esc(SHOP.address)}<br>GSTIN: <b>${esc(SHOP.gstin)}</b> &nbsp;·&nbsp; Phone / WhatsApp: <b>${esc(SHOP.whatsapp)}</b><br>BIS Hallmarked Gold &amp; Silver Jewellery · Bartan (Utensils)</div></div></div>
+ <div class="inv-title"><span class="t">TAX INVOICE</span><span class="orig">Original for Buyer</span>
+ <div class="no">Invoice No.: <b>${esc(i.no)}</b><br>Date: <b>${invDateLabel(i)}</b></div></div></div>
+ <div class="inv-meta">
+ <div class="inv-box"><h4>Billed To</h4><div class="nm">${esc(i.customerName)}</div>
+ ${i.address?`<p>${esc(i.address)}</p>`:""}${i.phone?`<p>Mobile / WhatsApp: <b>${esc(i.phone)}</b></p>`:""}</div>
+ <div class="inv-box"><h4>Invoice Details</h4>
+ <p>Place of Supply: <b>Bihar (10)</b></p>
+ <p>Payment Mode: <b>${esc(modeText)}</b></p>
+ ${m.goldRate?`<p>Gold Rate (22K): <b>${inr(m.goldRate)} / g</b></p>`:""}</div></div>
+ <table class="inv-table"><colgroup><col style="width:17%"><col style="width:11%"><col style="width:13%"><col style="width:11%"><col style="width:10%"><col style="width:10%"><col style="width:12%"><col style="width:16%"></colgroup>
+ <thead><tr><th>Item</th><th>Purity</th><th class="r">Gross / Net Wt.</th><th class="r">Rate / g</th><th class="r">Making</th><th class="r">Wastage</th><th>HUID</th><th class="r">Amount</th></tr></thead>
+ <tbody>${rows}</tbody></table>
+ <div class="inv-lower"><div class="inv-left">
+ <div class="inv-words"><small>Amount in Words</small><b>${esc(amountWords(m.total))}</b></div>
+ <div class="inv-pay"><h4>Payment Details</h4>${payRows}
+ <div class="row"><span>Balance (Khata)</span><b style="color:#8a5f00">${inr(m.balance)}</b></div>
+ <div class="row"><span>Total Paid</span><b>${inr(m.paid)}</b></div></div></div>
+ <div class="inv-totals">
+ <div class="row"><span>Metal + Making + Wastage</span><b>${inr(m.subtotal)}</b></div>
+ ${m.discount?`<div class="row"><span>Less: Discount</span><b class="neg">− ${inr(m.discount)}</b></div>`:""}
+ ${m.exchange?`<div class="row"><span>Less: Old Gold Exchange${m.exchangeWeight?`<br>(${m.exchangeWeight.toFixed(3)} g @ ${inr(m.exchangeRate)}/g)`:""}</span><b class="neg">− ${inr(m.exchange)}</b></div>`:""}
+ <div class="row"><span>Taxable Value</span><b>${inr(m.taxable)}</b></div>
+ <div class="row"><span>CGST @ ${m.gstRateLabel}%</span><b>${inr(m.cgst)}</b></div>
+ <div class="row"><span>SGST @ ${m.gstRateLabel}%</span><b>${inr(m.sgst)}</b></div>
+ <div class="row"><span>Round Off</span><b>${inr(m.round)}</b></div>
+ <div class="row grand"><span>Grand Total</span><b>${inr(m.total)}</b></div>
+ </div></div>
+ <div class="inv-foot"><div class="inv-terms"><h4>Terms &amp; Conditions</h4><ol>
+ <li>Please verify the HUID of every piece on the BIS Care app.</li>
+ <li>Exchange / buyback as per shop policy on presenting this invoice.</li>
+ <li>Weight and purity are as stated above. E. &amp; O.E.</li>
+ <li>Goods once sold will not be taken back without this bill.</li></ol></div>
+ <div class="inv-sign"><div class="for">For ${esc(SHOP.name)}</div><div class="line"></div>Authorised Signatory</div></div>
+ <div class="inv-thanks"><b>Thank you for shopping with us!</b>
+ <span>Your trust is our family's pride · ${esc(SHOP.address)} · ${esc(SHOP.whatsapp)}</span></div>
+ </div></div>`;
+}
+function printInvoice(i){
+ if(!i)return;
+ $("#print-area").innerHTML=invoiceSheetHTML(i);
+ window.print();
+}
+const scriptCache={};
+function loadScriptOnce(src){
+ if(!scriptCache[src])scriptCache[src]=new Promise((resolve,reject)=>{
+  const el=document.createElement("script");el.src=src;el.onload=resolve;el.onerror=reject;document.head.appendChild(el);
+ });
+ return scriptCache[src];
+}
+// PDF is generated entirely in the browser (vendored html2canvas + jsPDF,
+// lazy-loaded only on click from Cloudflare). Nothing is uploaded or stored
+// in Supabase — zero Supabase storage/egress.
+async function downloadInvoicePDF(i,sheetEl){
+ if(!i)return;
+ toast("Preparing invoice PDF…");
+ let stage=null;
+ try{
+  await loadScriptOnce("assets/vendor/html2canvas.min.js?v=20261230g");
+  await loadScriptOnce("assets/vendor/jspdf.umd.min.js?v=20261230g");
+  stage=document.createElement("div");stage.className="inv-pdf-stage";
+  stage.innerHTML=invoiceSheetHTML(i);document.body.appendChild(stage);
+  const sheet=stage.querySelector(".inv-sheet");
+  if(document.fonts&&document.fonts.ready)await document.fonts.ready;
+  await Promise.all([...sheet.querySelectorAll("img")].map(img=>img.complete?Promise.resolve():new Promise(r=>{img.onload=img.onerror=r})));
+  const canvas=await window.html2canvas(sheet,{scale:1.6,backgroundColor:"#ffffff",useCORS:true,logging:false});
+  const pdf=new window.jspdf.jsPDF({unit:"mm",format:"a4",orientation:"portrait"});
+  const imgW=190,pageH=277,imgH=canvas.height*imgW/canvas.width;
+  const img=canvas.toDataURL("image/jpeg",0.88);
+  let y=10,remaining=imgH;
+  pdf.addImage(img,"JPEG",10,y,imgW,imgH);
+  while(remaining>pageH){remaining-=pageH;y-=pageH;pdf.addPage();pdf.addImage(img,"JPEG",10,y,imgW,imgH)}
+  pdf.save("invoice-"+String(i.no).replace(/[^\w-]+/g,"-")+".pdf");
+  toast("Invoice PDF downloaded");
+ }catch(e){
+  toast("PDF download could not start — opening print / Save as PDF");
+  printInvoice(i);
+ }finally{if(stage)stage.remove()}
+}
+function previewInvoice(i){
+ if(!i)return;
+ document.querySelector(".inv-preview-overlay")?.remove();
+ const ov=document.createElement("div");
+ ov.className="inv-preview-overlay no-print";
+ ov.innerHTML=`<div class="inv-wrap"><div class="inv-bar no-print">
+ <div><b>Tax Invoice ${esc(i.no)}</b><span>Print on A4, or choose “Save as PDF” in the print dialog.</span></div>
+ <div class="inv-bar-btns"><button type="button" data-inv-download>Download PDF</button>
+ <button type="button" data-inv-print>Print / Save as PDF</button>
+ <button type="button" class="inv-close" data-inv-close>Close</button></div></div>
+ ${invoiceSheetHTML(i)}</div>`;
+ document.body.appendChild(ov);
+ document.body.style.overflow="hidden";
+ const close=()=>{ov.remove();document.body.style.overflow="";document.removeEventListener("keydown",onKey)};
+ const onKey=e=>{if(e.key==="Escape")close()};
+ document.addEventListener("keydown",onKey);
+ ov.querySelector("[data-inv-close]").onclick=close;
+ ov.querySelector("[data-inv-print]").onclick=()=>printInvoice(i);
+ ov.querySelector("[data-inv-download]").onclick=()=>downloadInvoicePDF(i,ov.querySelector(".inv-sheet"));
+ ov.onclick=e=>{if(e.target===ov)close()};
+}
 function logo(){return `<img class="logo-mark" src="assets/logo-mark.png?v=20261230a" alt="Kanhaiya Jewellers logo">`}
 function toast(msg){let t=document.querySelector(".toast");if(!t){t=document.createElement("div");t.className="toast";document.body.appendChild(t)}t.textContent=msg;t.classList.add("show");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("show"),2600)}
 const ICONS={dashboard:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',billing:'<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6"/>',stock:'<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',customers:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',alerts:'<path d="M21 12a9 9 0 1 1-4-7.5L21 3l-1 4A9 9 0 0 1 21 12z"/><path d="M8 12h8M8 16h5"/>',girvi:'<path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20M12 21L8 9l2.5-6M12 21l4-12-2.5-6"/>',scheme:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',karigar:'<path d="M14 7a4 4 0 0 1 5.6-3.6L17 6l1 3 2.6-.6A4 4 0 0 1 17 14l-9.5 9.5a2.1 2.1 0 0 1-3-3L14 11z"/>',orders:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',reports:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',portfolio:'<rect x="3" y="4" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M3 17l5-4 4 3 4-4 5 5"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/>',shield:'<path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M9 12l2 2 4-4"/>',swap:'<path d="M4 7h13l-3-3M20 17H7l3 3"/>',check:'<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',bolt:'<path d="M13 2L4 14h6l-1 8 9-12h-6z"/>',cloud:'<path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z"/>',phone:'<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',utensils:'<path d="M7 2v8M4 2v4a3 3 0 0 0 6 0V2M7 10v12"/><path d="M17 2c-2 0-3 3-3 6 0 2.5 1.2 4 3 4v10M17 2v20"/>',ledger:'<path d="M5 3h14a1 1 0 0 1 1 1v17l-3-2-3 2-3-2-3 2-3-2V4a1 1 0 0 1 1-1z"/><path d="M8.5 8h7M8.5 12h7"/>',mail:'<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>',lock:'<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',users:'<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5 7-5s7 1.5 7 5M16 5a3.5 3.5 0 0 1 0 7M18 15c2 .7 4 2.2 4 5"/>'};
@@ -179,7 +364,7 @@ function initMotion(){
   gsap.from(".collage figure",{y:56,opacity:0,duration:.9,stagger:.14,ease:"power3.out",scrollTrigger:{trigger:".collage",start:"top 85%"}});
  }
 }
-function enhanceTables(root=document){$$("table",root).forEach(t=>{const heads=$$("th",t).map(th=>th.textContent.trim());if(!heads.length)return;t.classList.add("responsive");$$("tr",t).forEach(tr=>{$$("td",tr).forEach((td,i)=>{if(heads[i])td.dataset.l=heads[i]})})})}
+function enhanceTables(root=document){$$("table",root).filter(t=>!t.classList.contains("inv-table")).forEach(t=>{const heads=$$("th",t).map(th=>th.textContent.trim());if(!heads.length)return;t.classList.add("responsive");$$("tr",t).forEach(tr=>{$$("td",tr).forEach((td,i)=>{if(heads[i])td.dataset.l=heads[i]})})})}
 function brandBlock(){return `<a class="brand" href="#/" aria-label="${esc(SHOP.name)} home"><img class="logo-full" src="assets/logo-full.png?v=20261230a" alt="${esc(SHOP.name)}, Ladniya Madhubani"></a>`}
 function myAccountLink(cls){return `<a class="${cls}" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, please send my account link.")}">My Account</a>`}
 function topbar(){return `<header class="topbar"><div class="topbar-inner">${brandBlock()}
@@ -297,9 +482,9 @@ function renderHome(){
  $("#schemeAmt").oninput=calcScheme;$("#schemeMonths").oninput=calcScheme;
 }
 
-function customerPage(c,balance,totalPurchases,totalPaid,inv,pays,girvi,schemes){
+function customerPage(c,balance,totalPurchases,totalPaid,inv,pays,girvi,schemes,tokenValue){
  const pct=totalPurchases?Math.min(100,Math.round(totalPaid/totalPurchases*100)):100;
- const tl=[...inv.map(i=>({d:i.date,t:"Purchase · "+i.no,sub:i.items,a:-i.total,cls:"buy",mark:"↓"})),
+ const tl=[...inv.map(i=>({d:i.date,t:"Purchase · "+i.no,sub:i.items,a:-i.total,cls:"buy",mark:"↓",invNo:i.no})),
            ...pays.map(x=>({d:x.date,t:"Payment · "+(x.mode||"-"),sub:x.invoiceNo||"Khata payment",a:x.amount,cls:"pay",mark:"↑"}))]
           .sort((a,b)=>String(b.d).localeCompare(String(a.d))).slice(0,LIM.customerHistoryLimit);
  $("#app").innerHTML=`<div class="cust-screen"><div class="cust-top"><div class="cust-top-in"><span>Your private account link · No login needed</span><a class="btn gold small" href="#/">Shop Website</a></div></div>
@@ -312,7 +497,7 @@ function customerPage(c,balance,totalPurchases,totalPaid,inv,pays,girvi,schemes)
  <div class="progress"><i style="width:${pct}%"></i></div>
  <div class="bar-labels"><span>${pct}% paid</span><span>Balance ${inr(balance)}</span></div></div>
  <div class="card cust-sec"><h2>Purchases &amp; payments</h2>
- ${tl.map(x=>`<div class="tl-row"><div class="tl-dot ${x.cls}">${x.mark}</div><div class="grow"><b>${esc(x.t)}</b><span>${esc(x.d)} · ${esc(x.sub)}</span></div><div class="amt num" style="color:${x.a>0?"var(--green)":"var(--ink)"}">${x.a>0?"− ":""}${inr(Math.abs(x.a))}</div></div>`).join("")||'<p class="muted">No purchases or payments yet.</p>'}</div>
+ ${tl.map(x=>`<div class="tl-row"><div class="tl-dot ${x.cls}">${x.mark}</div><div class="grow"><b>${esc(x.t)}</b><span>${esc(x.d)} · ${esc(x.sub)}</span>${x.invNo&&tokenValue?`<a class="inv-view-link" href="#/c/${encodeURIComponent(tokenValue)}/invoice/${encodeURIComponent(x.invNo)}">View / download invoice →</a>`:""}</div><div class="amt num" style="color:${x.a>0?"var(--green)":"var(--ink)"}">${x.a>0?"− ":""}${inr(Math.abs(x.a))}</div></div>`).join("")||'<p class="muted">No purchases or payments yet.</p>'}</div>
  <div class="cust-grid">
  <div class="card cust-sec"><h2>Girvi (gold loan)</h2>${girvi.length?girvi.map(g=>`<div class="tl-row"><div class="grow"><b>${esc(g.item)}</b><span>Due ${esc(g.due||"-")} · ${esc(g.status)}</span></div><div class="amt num">${inr(g.loan)}</div></div>`).join(""):'<p class="muted">No girvi loan.</p>'}</div>
  <div class="card cust-sec"><h2>Gold scheme</h2>${schemes.length?schemes.map(g=>`<div class="tl-row"><div class="grow"><b>${inr(g.monthly)}/month</b><span>${g.paidMonths}/${g.totalMonths} paid · Next ${esc(g.nextDue||"-")}</span></div><span class="badge ok">${esc(g.status)}</span></div>`).join(""):'<p class="muted">No gold scheme yet.</p>'}</div>
@@ -324,28 +509,66 @@ function customerPage(c,balance,totalPurchases,totalPaid,inv,pays,girvi,schemes)
  enhanceTables();
  const cp=$("#copyCustUrl");if(cp)cp.onclick=async()=>{await navigator.clipboard.writeText(location.href);toast("Account link copied")};
 }
-function renderCustomer(tokenValue){
- if(LIVE){renderCustomerLive(tokenValue);return}
+function customerInvoicePage(c,i,tokenValue){
+ $("#app").innerHTML=`<main class="inv-page"><div class="inv-wrap">
+ <a class="inv-back no-print" href="#/c/${encodeURIComponent(tokenValue)}">← My Account</a>
+ <div class="inv-bar no-print"><div><b>Tax Invoice ${esc(i.no)}</b>
+ <span>Print on A4, or choose “Save as PDF” in the print dialog.</span></div>
+ <div class="inv-bar-btns"><button type="button" id="custInvDownload">Download PDF</button>
+ <button type="button" id="custInvPrint">Print / Save as PDF</button></div></div>
+ ${invoiceSheetHTML(i)}
+ <p class="inv-private-note no-print">This private invoice link is only for you — please do not share it with anyone.</p>
+ </div></main>`;
+ $("#custInvDownload").onclick=()=>downloadInvoicePDF(i,$(".inv-sheet"));
+ $("#custInvPrint").onclick=()=>printInvoice(i);
+}
+function customerLinkError(tokenValue){
+ $("#app").innerHTML=topbar()+`<main class="customer-wrap"><div class="notice error">This account link is not valid. Please ask the shop for a new link.</div></main>`+footer();
+}
+function renderCustomer(tokenValue,invoiceNo){
+ if(LIVE){renderCustomerLive(tokenValue,invoiceNo);return}
  const c=db.customers.find(x=>x.token===tokenValue);
- if(!c){$("#app").innerHTML=topbar()+`<main class="customer-wrap"><div class="notice error">This account link is not valid. Please ask the shop for a new link.</div></main>`+footer();return}
+ if(!c){customerLinkError(tokenValue);return}
+ if(invoiceNo){
+  const inv=db.invoices.find(x=>x.customerId===c.id&&x.no===invoiceNo&&!x.deleted);
+  if(!inv){customerLinkError(tokenValue);return}
+  customerInvoicePage(c,{...inv,payments:db.payments.filter(p=>p.customerId===c.id&&p.invoiceNo===inv.no)},tokenValue);
+  return;
+ }
  const invAll=db.invoices.filter(i=>i.customerId===c.id&&!i.deleted);
  const paysAll=db.payments.filter(x=>x.customerId===c.id);
  customerPage(c,customerBalance(c.id),invAll.reduce((a,i)=>a+i.total,0),paysAll.reduce((a,x)=>a+x.amount,0),
   [...invAll].reverse().slice(0,LIM.customerHistoryLimit).map(i=>({no:i.no,date:i.date,items:i.items.map(x=>x.description).join(", "),total:i.total})),
   [...paysAll].reverse().slice(0,LIM.customerHistoryLimit),
   db.girvi.filter(g=>g.customerId===c.id&&!g.deleted),
-  db.schemes.filter(g=>g.customerId===c.id&&!g.deleted));
+  db.schemes.filter(g=>g.customerId===c.id&&!g.deleted),tokenValue);
 }
-async function renderCustomerLive(tokenValue){
- $("#app").innerHTML=topbar()+`<main class="customer-wrap"><div class="notice">Loading your account…</div></main>`+footer();
- let data;
- try{data=await window.KJ_API.customerAccount(tokenValue)}
- catch(e){$("#app").innerHTML=topbar()+`<main class="customer-wrap"><div class="notice error">This account link is not valid. Please ask the shop for a new link.</div></main>`+footer();return}
- customerPage(data.customer,data.balance,data.totalPurchases,data.totalPaid,
-  (data.invoices||[]).map(i=>({no:i.invoice_no,date:String(i.created_at).slice(0,10),items:(i.items||[]).map(x=>x.description).join(", "),total:i.grand_total})),
-  (data.payments||[]).map(x=>({date:String(x.created_at).slice(0,10),mode:x.mode,amount:x.amount})),
-  (data.girvi||[]).map(g=>({item:g.item_description,loan:g.loan_amount,due:g.due_date,status:g.status})),
-  (data.schemes||[]).map(g=>({monthly:g.monthly_amount,paidMonths:g.months_paid,totalMonths:g.months_total,nextDue:g.next_due_date,status:g.status})));
+async function renderCustomerLive(tokenValue,invoiceNo){
+ $("#app").innerHTML=topbar()+`<main class="customer-wrap"><div class="notice">Loading ${invoiceNo?"your invoice":"your account"}…</div></main>`+footer();
+ try{
+  if(invoiceNo){
+   const data=await window.KJ_API.customerInvoice(tokenValue,invoiceNo);
+   if(!data||!data.invoice)throw new Error("Invoice not found");
+   const v=data.invoice;
+   customerInvoicePage(data.customer,{
+    no:v.invoice_no,date:String(v.created_at).slice(0,10),createdAt:v.created_at,
+    customerName:v.customer_name,phone:v.customer_phone||"",address:v.customer_address||"",
+    items:(v.items||[]).map(x=>({description:x.description,hsn:x.hsn,qty:num(x.qty),rate:num(x.rate),
+     weight:x.weight_grams||"",purity:x.purity||"",making:num(x.making_charge),huid:x.huid||"",
+     gst:num(x.gst_percent),amount:num(x.amount)})),
+    taxable:num(v.taxable_amount),cgst:num(v.cgst_amount),sgst:num(v.sgst_amount),
+    round:num(v.round_off),total:num(v.grand_total),paid:num(v.amount_paid),
+    paymentMode:v.payment_mode||"",payments:data.payments||[]
+   },tokenValue);
+   return;
+  }
+  const data=await window.KJ_API.customerAccount(tokenValue);
+  customerPage(data.customer,data.balance,data.totalPurchases,data.totalPaid,
+   (data.invoices||[]).map(i=>({no:i.invoice_no,date:String(i.created_at).slice(0,10),items:(i.items||[]).map(x=>x.description).join(", "),total:i.grand_total})),
+   (data.payments||[]).map(x=>({date:String(x.created_at).slice(0,10),mode:x.mode,amount:x.amount})),
+   (data.girvi||[]).map(g=>({item:g.item_description,loan:g.loan_amount,due:g.due_date,status:g.status})),
+   (data.schemes||[]).map(g=>({monthly:g.monthly_amount,paidMonths:g.months_paid,totalMonths:g.months_total,nextDue:g.next_due_date,status:g.status})),tokenValue);
+ }catch(e){customerLinkError(tokenValue)}
 }
 
 function eyeBtn(){return `<button type="button" class="eye-btn" aria-label="Show password" title="Show password"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></button>`}
@@ -516,41 +739,19 @@ function viewDashboard(){
 function invoiceTable(list){
  return `<div class="table-wrap"><table><tr><th>Bill No</th><th>Date</th><th>Customer</th><th>Total</th><th>Paid</th><th>Balance</th><th>Action</th></tr>
  ${list.map(i=>`<tr><td>${esc(i.no)}</td><td>${esc(i.date)}</td><td>${esc(i.customerName)}</td><td>${inr(i.total)}</td><td>${inr(i.paid)}</td><td>${inr(Math.max(0,i.total-i.paid))}</td>
- <td><button class="btn small" data-print="${i.id}">Print A4</button> <button class="btn small whatsapp" data-wa="${i.id}">WhatsApp</button></td></tr>`).join("")||'<tr><td colspan="7">No bills yet.</td></tr>'}</table></div>`;
+ <td><button class="btn small" data-preview="${i.id}">Preview</button> <button class="btn small" data-download="${i.id}">Download PDF</button> <button class="btn small whatsapp" data-wa="${i.id}">WhatsApp</button></td></tr>`).join("")||'<tr><td colspan="7">No bills yet.</td></tr>'}</table></div>`;
 }
 function bindInvoiceActions(root=document){
- $$("[data-print]",root).forEach(b=>b.onclick=()=>printInvoice(db.invoices.find(i=>i.id===b.dataset.print)));
+ $$("[data-preview]",root).forEach(b=>b.onclick=()=>previewInvoice(db.invoices.find(i=>i.id===b.dataset.preview)));
+ $$("[data-download]",root).forEach(b=>b.onclick=()=>downloadInvoicePDF(db.invoices.find(i=>i.id===b.dataset.download)));
  $$("[data-wa]",root).forEach(b=>b.onclick=()=>{const i=db.invoices.find(x=>x.id===b.dataset.wa);const c=db.customers.find(x=>x.id===i.customerId);
-  const text=`Namaste ${i.customerName}, your bill ${i.no} at ${SHOP.name} is ${inr(i.total)}. Paid: ${inr(i.paid)}. Balance: ${inr(Math.max(0,i.total-i.paid))}.`+(c?`\nYour account link: ${customerLink(c)}`:"")+`\nThank you.`;
-  window.open(waLink(i.phone||(c&&c.phone),text),"_blank")});
+  openWhatsAppInvoice(i,c)});
 }
-function printInvoice(i){
- if(!i)return;
- $("#print-area").innerHTML=`<div class="invoice"><div class="strip"></div><div class="invoice-body">
- <div class="invoice-head"><div style="display:flex;gap:14px;align-items:center">${logo()}<div><h1>${esc(SHOP.name)}</h1>
- <div class="muted">${esc(SHOP.address)}<br>GSTIN: ${SHOP.gstin} · Mob: ${SHOP.whatsapp}, ${SHOP.mobile2}</div></div></div>
- <div class="tax-badge">TAX INVOICE</div></div>
- <div class="bill-boxes"><div class="bill-box"><strong>Bill To</strong><br>${esc(i.customerName)}<br>${esc(i.address||"")}${i.phone?"<br>Mob: "+esc(i.phone):""}</div>
- <div class="bill-box"><strong>Invoice No:</strong> ${esc(i.no)}<br><strong>Date:</strong> ${esc(i.date)}<br><strong>Payment:</strong> ${esc(i.paymentMode||"")}</div></div>
- <table><tr><th>No.</th><th>Description of Goods</th><th>HSN Code</th><th>Qty</th><th>Rate</th><th>Amount</th></tr>
- ${i.items.map((x,idx)=>`<tr><td>${idx+1}</td><td>${esc(x.description)}${x.weight?`<br><small>Weight: ${x.weight} g ${esc(x.purity||"")}</small>`:""}${x.making?`<br><small>Making charges: ${inr(x.making)}</small>`:""}</td><td>${esc(x.hsn)}</td><td>${x.qty}</td><td>${inr(x.rate)}</td><td>${inr(x.amount)}</td></tr>`).join("")}
- </table>
- <div style="display:flex;justify-content:space-between;gap:30px;margin-top:16px;align-items:flex-start">
- <div style="flex:1"><div class="words"><strong>Amount in Words:</strong><br>${esc(amountWords(i.total))}</div>
- <p>Payment Mode: ${esc(i.paymentMode||"")}<br>Paid: ${inr(i.paid)} &nbsp; Balance: ${inr(Math.max(0,i.total-i.paid))}</p></div>
- <table class="totals"><tr><td>TOTAL</td><td>${inr(i.taxable)}</td></tr><tr><td>CGST</td><td>${inr(i.cgst)}</td></tr><tr><td>SGST</td><td>${inr(i.sgst)}</td></tr><tr><td>Round Off</td><td>${inr(i.round)}</td></tr><tr class="grand-row"><td>G. TOTAL</td><td>${inr(i.total)}</td></tr></table></div>
- <div style="display:flex;justify-content:space-between;gap:30px;margin-top:26px"><div class="muted" style="font-size:12.5px">Terms: Goods once sold will be exchanged as per shop policy.<br>Please check weight and purity at delivery.</div>
- <div class="sign" style="margin-top:0">Auth. Signature<br><br>For ${esc(SHOP.name)}</div></div>
- <div class="thank-you">Thank you for shopping with us</div>
- </div></div>`;
- window.print();
-}
-
 async function pushInvoice(payload){
- const api=window.KJ_API,inv=payload.invoice;let custId=inv.customerId;
+ const api=window.KJ_API,inv=payload.invoice;let custId=inv.customerId,customerToken=null;
  if(payload.newCustomer){
   const row=await api.insert("customers",{name:payload.newCustomer.name,phone:payload.newCustomer.phone||null,address:payload.newCustomer.address||null});
-  custId=row.id;
+  custId=row.id;customerToken=row.public_token||null;
  }
  const saved=await api.insert("invoices",{invoice_no:inv.no,customer_id:custId,customer_name:inv.customerName,
   customer_phone:inv.phone||null,customer_address:inv.address||null,taxable_amount:inv.taxable,cgst_amount:inv.cgst,
@@ -558,22 +759,28 @@ async function pushInvoice(payload){
   status:"issued",client_offline_id:inv.offlineId,created_by:api.session()&&api.session().user?api.session().user.id:null});
  for(const r of inv.items){
   await api.insert("invoice_items",{invoice_id:saved.id,stock_item_id:r.stockId||null,description:r.description,
-   hsn:r.hsn,qty:r.qty,rate:r.rate,weight_grams:r.weight?Number(r.weight):null,purity:r.purity||null,
-   gst_percent:r.gst,amount:r.amount});
+   hsn:r.hsn,qty:r.qty,rate:Math.abs(r.rate),weight_grams:r.weight?Number(r.weight):null,purity:r.purity||null,
+   making_charge:r.making||0,gst_percent:r.gst,amount:r.amount});
   if(r.stockId){const st=db.stock.find(x=>x.id===r.stockId);if(st)await api.update("stock_items",r.stockId,{qty:st.qty})}
  }
  if(inv.paid>0)await api.insert("payments",{customer_id:custId,invoice_id:saved.id,amount:inv.paid,mode:inv.paymentMode,
   note:"Paid at billing",created_by:api.session()&&api.session().user?api.session().user.id:null});
- return saved;
+ return {saved,customerId:custId,customerToken};
 }
-const newBillRow=()=>({stockId:"",stockPrice:0,category:"gold",description:"",hsn:"7113",qty:1,rate:db.rates.k22||0,gst:3,weight:"",purity:"22K",making:0});
+const newBillRow=()=>({stockId:"",stockPrice:0,category:"gold",description:"",hsn:"7113",qty:1,rate:db.rates.k22||0,gst:3,weight:"",purity:"22K",making:0,committed:false,editing:false});
 let billRows=[newBillRow()];
+let pendingWhatsApp=null;
 function viewBilling(){
  const cust=db.customers.filter(c=>!c.deleted), stock=db.stock.filter(s=>!s.deleted&&s.qty>0);
  const rateFor=(cat,purity)=>cat==="silver"?(db.rates.silver||0):cat==="gold"?(purity==="18K"?db.rates.k18:purity==="24K"?db.rates.k24:db.rates.k22)||0:0;
  const isMetal=r=>r.category==="gold"||r.category==="silver";
  const productValue=r=>r.stockPrice>0?(Number(r.qty)||0)*r.stockPrice:isMetal(r)?(Number(r.qty)||0)*(Number(r.weight)||0)*(Number(r.rate)||0):(Number(r.qty)||0)*(Number(r.rate)||0);
  const itemAmount=r=>productValue(r)+(Number(r.making)||0);
+ const rowStarted=r=>!!(String(r.description||"").trim()||r.stockId||Number(r.weight)>0||Number(r.making)>0||(!isMetal(r)&&Number(r.rate)>0&&String(r.description||"").trim()));
+ const activeRows=()=>billRows.filter(r=>r.committed||rowStarted(r));
+ const rowValid=r=>String(r.description||"").trim()&&/^\d{4,8}$/.test(String(r.hsn))&&Number(r.qty)>0&&(Number(r.rate)>0||r.stockPrice>0)&&(!isMetal(r)||Number(r.weight)>0)&&(Number(r.making)||0)>=0;
+ const catLabel=r=>({gold:"Gold Jewellery",silver:"Silver",bartan:"Bartan",other:"Other"})[r.category]||r.category;
+ const lineMeta=r=>isMetal(r)?`${r.qty||0} × ${r.weight||0}g · ${esc(r.purity||"")} · ${catLabel(r)}${Number(r.making)?` · making ${inr(r.making)}`:""}`:`${r.qty||0} × ${inr(r.rate)} · ${catLabel(r)}${Number(r.making)?` · making ${inr(r.making)}`:""}`;
  $("#adminView").innerHTML=head("New Jewellery Bill","Customer, product and payment in one clean flow — GST calculates automatically at today's live rate.","New Bill")+`
  <form id="billForm"><div class="billing-grid"><div class="bill-main">
  <section class="card bill-section"><div class="bill-sec-head"><span class="bill-step">1</span><div><h3>Customer details</h3><p>Select an existing customer, or enter name and mobile.</p></div></div>
@@ -602,7 +809,6 @@ function viewBilling(){
  <div class="bill-gst-note"><span>GST calculation</span><b>Automatic</b></div>
  </section>
  </div><aside class="bill-side">
- <div class="invoice-preview bill-summary-card" id="billSummary"></div>
  <div class="card bill-payment"><h3>Payment</h3>
  <div class="pay-modes" role="radiogroup" aria-label="Payment mode">
  ${[["cash","Cash"],["upi","UPI"],["card","Card"]].map(m=>`<button type="button" class="pay-mode${m[0]==="cash"?" active":""}" data-paymode="${m[0]}">${m[1]}</button>`).join("")}
@@ -616,11 +822,17 @@ function viewBilling(){
  <div class="field"><label>Card ₹</label><input id="payCard" type="number" min="0" step="0.01" value="0"></div></div>
  <p class="muted small" style="margin:0">Paid amount updates automatically from the split.</p></details>
  <input type="hidden" id="billPaid" value="0"><input type="hidden" id="billMode" value="credit">
- <div class="actions bill-actions"><button class="btn gold bill-save">Save Bill</button>
- <div class="bill-actions-row"><button type="button" class="btn navy" id="previewBill">Preview Invoice</button>
- <button type="button" class="btn whatsapp" id="waBill">WhatsApp Bill</button></div></div>
  <div class="check-box bill-check" id="mistakeCheck"></div>
  <div class="bill-link-row"><span id="custLinkUrl">${esc(location.host)}/#/c/…</span><button type="button" class="btn small" id="copyCustLink">Copy Link</button></div>
+ </div>
+ <div class="bill-sticky">
+ <div class="invoice-preview bill-summary-card" id="billSummary"></div>
+ <div class="card bill-action-card"><div class="actions bill-actions">
+ <button class="btn gold bill-save">Save Bill</button>
+ <div class="bill-actions-row"><button type="button" class="btn navy" id="previewBill">Preview Invoice</button>
+ <button type="button" class="btn" id="downloadBill">Download Invoice</button></div>
+ <button type="button" class="btn whatsapp bill-wa" id="waBill">WhatsApp Bill</button>
+ </div></div>
  </div>
  </aside></div></form>
  <h3>Recent Bills</h3>${invoiceTable(db.invoices.filter(i=>!i.deleted).slice(-10).reverse())}`;
@@ -632,9 +844,17 @@ function viewBilling(){
   return [""];
  }
  function drawRows(){
-  rowsEl.innerHTML=billRows.map((r,idx)=>`<div class="bill-item">
-  <div class="bill-item-head"><strong>Item ${idx+1}</strong><span class="bill-item-amount" id="itemAmount${idx}">${inr(itemAmount(r))}</span>
-  ${billRows.length>1?`<button type="button" class="btn small danger" data-delrow="${idx}">Remove</button>`:""}</div>
+  rowsEl.innerHTML=billRows.map((r,idx)=>{
+  if(r.committed&&!r.editing)return `<div class="bill-line">
+   <span class="bill-line-no">${idx+1}</span>
+   <span class="bill-line-main"><b>${esc(r.description)}</b><small>${lineMeta(r)}</small></span>
+   <b class="bill-line-amt num">${inr(itemAmount(r))}</b>
+   <button type="button" class="bill-icon-btn" data-editrow="${idx}" title="Edit item" aria-label="Edit ${esc(r.description)}">${icon("orders")}</button>
+   <button type="button" class="bill-icon-btn danger" data-delrow="${idx}" title="Remove item" aria-label="Remove ${esc(r.description)}">×</button>
+  </div>`;
+  return `<div class="bill-item">
+  <div class="bill-item-head"><strong>${r.committed?"Edit item":"New item"}</strong><span class="bill-item-amount" id="itemAmount${idx}">${inr(itemAmount(r))}</span>
+  ${r.committed?`<button type="button" class="btn small gold" data-donerow="${idx}">✓ Done</button><button type="button" class="btn small danger" data-delrow="${idx}">Remove</button>`:""}</div>
   <div class="field" style="margin-bottom:10px"><label>From Stock (optional)</label><select data-r="${idx}" data-k="stockId"><option value="">Manual item</option>${stock.map(s=>`<option value="${s.id}" ${r.stockId===s.id?"selected":""}>${esc(s.name)} (${s.qty} left)</option>`).join("")}</select></div>
   <div class="form bill-form bill-item-form">
   <div class="field"><label>Product Category</label><select data-r="${idx}" data-k="category">
@@ -651,7 +871,7 @@ function viewBilling(){
   <label>HSN <input data-r="${idx}" data-k="hsn" value="${esc(r.hsn)}" required></label>
   <label>GST <select data-r="${idx}" data-k="gst">${[0,3,5,12,18,28].map(g=>`<option ${Number(r.gst)===g?"selected":""}>${g}</option>`).join("")}</select>%</label>
   <span id="itemBreak${idx}">${breakText(r)}</span></div>
-  </div>`).join("");
+  </div>`}).join("");
   $$("[data-r]",rowsEl).forEach(inp=>inp.oninput=inp.onchange=()=>{
    const r=billRows[+inp.dataset.r],k=inp.dataset.k;
    if(k==="stockId"){
@@ -678,7 +898,13 @@ function viewBilling(){
    if(brEl)brEl.textContent=breakText(r);
    summary();
   });
-  $$("[data-delrow]",rowsEl).forEach(b=>b.onclick=()=>{billRows.splice(+b.dataset.delrow,1);drawRows()});
+  $$("[data-editrow]",rowsEl).forEach(b=>b.onclick=()=>{billRows.forEach(x=>x.editing=false);billRows[+b.dataset.editrow].editing=true;drawRows();
+   const el=rowsEl.querySelector(`[data-r="${b.dataset.editrow}"][data-k="description"]`);if(el){el.focus();el.scrollIntoView({behavior:"smooth",block:"center"})}});
+  $$("[data-donerow]",rowsEl).forEach(b=>b.onclick=()=>{const r=billRows[+b.dataset.donerow];
+   if(!rowValid(r)){toast("Complete this item first — name, quantity, weight and rate are required");summary();return}
+   r.editing=false;drawRows()});
+  $$("[data-delrow]",rowsEl).forEach(b=>b.onclick=()=>{billRows.splice(+b.dataset.delrow,1);
+   if(!billRows.some(x=>!x.committed))billRows.push(newBillRow());drawRows()});
   summary();
  }
  function breakText(r){
@@ -699,7 +925,7 @@ function viewBilling(){
  }
  function calc(){
   let productTotal=0,makingTotal=0,taxFull=0;
-  const items=billRows.map(r=>{
+  const items=activeRows().map(r=>{
    const product=productValue(r),making=Number(r.making)||0,amount=product+making;
    productTotal+=product;makingTotal+=making;taxFull+=amount*(Number(r.gst)||0)/100;
    return {stockId:r.stockId,category:r.category,description:r.description,hsn:r.hsn,qty:Number(r.qty),
@@ -710,17 +936,18 @@ function viewBilling(){
   const taxFactor=subtotal>0?Math.max(0,subtotal-discount)/subtotal:0;
   const cgst=taxFull*taxFactor/2,sgst=taxFull*taxFactor/2;
   const ow=Number($("#oldWeight").value)||0,orate=Number($("#oldRate").value)||0,exchange=ow*orate;
-  if(discount>0)items.push({stockId:"",category:"discount",description:"Discount",hsn:"7113",qty:1,rate:-discount,gst:0,weight:0,purity:"",making:0,amount:-discount});
-  if(exchange>0)items.push({stockId:"",category:"exchange",description:"Old gold exchange",hsn:"7113",qty:ow,rate:-orate,gst:0,weight:ow,purity:"",making:0,amount:-exchange});
+  if(discount>0)items.push({stockId:"",category:"discount",description:"Discount",hsn:"7113",qty:1,rate:discount,gst:0,weight:0,purity:"",making:0,amount:-discount});
+  if(exchange>0)items.push({stockId:"",category:"exchange",description:"Old gold exchange",hsn:"7113",qty:ow,rate:orate,gst:0,weight:ow,purity:"",making:0,amount:-exchange});
   const taxable=subtotal-discount-exchange;
   const raw=taxable+cgst+sgst,total=Math.round(raw);
-  return {items,productTotal,makingTotal,subtotal,discount,exchange,taxable,cgst,sgst,gstTotal:cgst+sgst,round:total-raw,total};
+  return {items,productTotal,makingTotal,subtotal,discount,exchange,exchangeWeight:ow,exchangeRate:orate,taxable,cgst,sgst,gstTotal:cgst+sgst,round:total-raw,total};
  }
  function billErrors(c,paid){const errors=[];
   if(!$("#billName").value.trim())errors.push("Customer name is required.");
   const phone=$("#billPhone").value.trim().replace(/\D/g,"");
   if(phone&&!(phone.length>=10&&phone.length<=13))errors.push("Mobile number looks incomplete.");
-  billRows.forEach((r,i)=>{
+  if(!activeRows().length)errors.push("Add at least one item to the bill.");
+  activeRows().forEach((r,i)=>{
    if(!String(r.description).trim())errors.push(`Item ${i+1}: product name missing.`);
    if(!/^\d{4,8}$/.test(String(r.hsn)))errors.push(`Item ${i+1}: HSN must be 4-8 digits.`);
    if(!(Number(r.qty)>0))errors.push(`Item ${i+1}: quantity must be more than 0.`);
@@ -752,28 +979,57 @@ function viewBilling(){
     :`<div class="check-row ok"><span class="check-dot ok">✓</span>Customer, product, weight, rate and payment look correct.</div>`);
   const sel=db.customers.find(x=>x.id===$("#billCustomer").value);
   $("#custLinkUrl").textContent=sel?customerLink(sel):location.host+"/#/c/… (created on save)";}
+ function paymentBreakdown(){
+  const cash=Number($("#payCash").value)||0,upi=Number($("#payUpi").value)||0,card=Number($("#payCard").value)||0;
+  if(cash+upi+card>0)return {cash,upi,card};
+  const paid=Number($("#billPaidInput").value)||0;
+  return paid>0?{[payMode]:paid}:{};
+ }
  function draftInvoice(){const c=calc(),paid=paidNow();
-  return {no:"KJ-"+db.invoiceSeq,date:today(),customerName:$("#billName").value.trim()||"Customer",phone:$("#billPhone").value.trim(),
-   address:$("#billAddress").value.trim(),items:c.items,taxable:c.taxable,cgst:c.cgst,sgst:c.sgst,round:c.round,total:c.total,paid,paymentMode:$("#billMode").value}}
+  return {no:"KJ-"+db.invoiceSeq,date:today(),createdAt:new Date().toISOString(),customerName:$("#billName").value.trim()||"Customer",phone:$("#billPhone").value.trim(),
+   address:$("#billAddress").value.trim(),items:c.items,taxable:c.taxable,cgst:c.cgst,sgst:c.sgst,round:c.round,total:c.total,paid,paymentMode:$("#billMode").value,
+   paymentBreakdown:paymentBreakdown(),discount:c.discount,exchange:c.exchange,exchangeWeight:c.exchangeWeight,exchangeRate:c.exchangeRate}}
  ["#payCash","#payUpi","#payCard","#billPaidInput","#oldWeight","#oldRate","#billDiscount","#billName","#billPhone"].forEach(sel=>$(sel).oninput=summary);
  $$("[data-paymode]").forEach(b=>b.onclick=()=>{payMode=b.dataset.paymode;
   $$("[data-paymode]").forEach(x=>x.classList.toggle("active",x===b));summary()});
  $("#billCustomer").onchange=e=>{const c=db.customers.find(x=>x.id===e.target.value);if(c){$("#billName").value=c.name;$("#billPhone").value=c.phone||"";$("#billAddress").value=c.address||""}summary()};
- $("#addRow").onclick=()=>{billRows.push(newBillRow());drawRows()};
- $("#previewBill").onclick=()=>printInvoice(draftInvoice());
- $("#waBill").onclick=()=>{const i=draftInvoice();window.open(waLink(i.phone,`Namaste ${i.customerName}, your bill at ${SHOP.name} is ${inr(i.total)}. Paid: ${inr(i.paid)}. Balance: ${inr(Math.max(0,i.total-i.paid))}. Thank you.`),"_blank")};
+ $("#addRow").onclick=()=>{
+  const draft=billRows.find(r=>!r.committed);
+  if(draft){
+   if(!rowStarted(draft)){toast("Fill the item details first, then tap + Add Item");
+    const el=rowsEl.querySelector('[data-k="description"]');if(el)el.focus();return}
+   if(!rowValid(draft)){toast("Complete this item first — name, quantity, weight and rate are required");summary();return}
+   draft.committed=true;draft.editing=false;
+  }
+  billRows.push(newBillRow());drawRows();
+  const el=rowsEl.querySelector('.bill-item [data-k="description"]');
+  if(el){el.focus();el.scrollIntoView({behavior:"smooth",block:"center"})}
+ };
+ $("#previewBill").onclick=()=>previewInvoice(draftInvoice());
+ $("#downloadBill").onclick=()=>downloadInvoicePDF(draftInvoice());
+ $("#waBill").onclick=()=>{
+  const c=calc(),paid=paidNow(),errs=billErrors(c,paid);
+  if(errs.length){summary();toast("Fix the mistake check first: "+errs[0]);return}
+  if(!$("#billPhone").value.trim()){toast("Enter customer mobile number for WhatsApp");return}
+  // Save first so the private invoice link works, then open WhatsApp with it.
+  const tab=window.open("about:blank","_blank");
+  pendingWhatsApp={tab,invoiceNo:"KJ-"+db.invoiceSeq};
+  toast("Saving bill, then opening WhatsApp…");
+  $("#billForm").requestSubmit();
+ };
  $("#copyCustLink").onclick=async()=>{const sel=db.customers.find(x=>x.id===$("#billCustomer").value);
   if(!sel){toast("Select an existing customer, or save the bill first");return}
   await navigator.clipboard.writeText(customerLink(sel));toast("Customer link copied")};
  drawRows(); bindInvoiceActions();
  $("#billForm").onsubmit=e=>{e.preventDefault();const c=calc(),paid=paidNow();
   const errors=billErrors(c,paid);
-  if(errors.length){notice="Error: "+errors.join(" ");renderAdmin();return}
+  if(errors.length){if(pendingWhatsApp){pendingWhatsApp.tab?.close();pendingWhatsApp=null}notice="Error: "+errors.join(" ");renderAdmin();return}
   let custId=$("#billCustomer").value;
   const newCust=!custId?{id:uid("c"),name:$("#billName").value.trim(),phone:$("#billPhone").value.trim(),address:$("#billAddress").value.trim(),token:token(),deleted:false}:null;
   if(newCust){db.customers.push(newCust);custId=newCust.id}
-  const inv={id:uid("inv"),no:"KJ-"+(db.invoiceSeq++),date:today(),customerId:custId,customerName:$("#billName").value.trim(),phone:$("#billPhone").value.trim(),address:$("#billAddress").value.trim(),
-   items:c.items,taxable:c.taxable,cgst:c.cgst,sgst:c.sgst,round:c.round,total:c.total,paid,paymentMode:$("#billMode").value,status:"issued",deleted:false,offlineId:uid("off")};
+  const inv={id:uid("inv"),no:"KJ-"+(db.invoiceSeq++),date:today(),createdAt:new Date().toISOString(),customerId:custId,customerName:$("#billName").value.trim(),phone:$("#billPhone").value.trim(),address:$("#billAddress").value.trim(),
+   items:c.items,taxable:c.taxable,cgst:c.cgst,sgst:c.sgst,round:c.round,total:c.total,paid,paymentMode:$("#billMode").value,paymentBreakdown:paymentBreakdown(),
+   discount:c.discount,exchange:c.exchange,exchangeWeight:c.exchangeWeight,exchangeRate:c.exchangeRate,status:"issued",deleted:false,offlineId:uid("off")};
   db.invoices.push(inv);
   if(paid>0)db.payments.push({id:uid("p"),customerId:custId,invoiceNo:inv.no,amount:paid,mode:inv.paymentMode,date:today(),note:"Paid at billing"});
   c.items.forEach(r=>{if(r.stockId){const s=db.stock.find(x=>x.id===r.stockId);if(s)s.qty=Math.max(0,s.qty-r.qty)}});
@@ -782,17 +1038,29 @@ function viewBilling(){
   if(LIVE){
    const payload={invoice:inv,newCustomer:newCust};
    if(offline){db.offlineQueue.push({type:"invoice",offlineId:inv.offlineId,payload,at:new Date().toISOString()});save();
+    if(pendingWhatsApp){pendingWhatsApp.tab?.close();pendingWhatsApp=null;toast("Bill saved offline — send WhatsApp after sync")}
     notice=`Bill ${inv.no} saved offline (${inr(inv.total)}). It will sync from Reports when internet returns.`;renderAdmin();return}
    notice="Saving bill…";renderAdmin();
-   pushInvoice(payload).then(async()=>{audit("create","invoice",inv.no,"saved");
-     await refreshAdmin(`Bill ${inv.no} saved (${inr(inv.total)}). Use Print A4 / WhatsApp from Recent Bills.`)})
+   pushInvoice(payload).then(async(result)=>{audit("create","invoice",inv.no,"saved");
+     await refreshAdmin(`Bill ${inv.no} saved (${inr(inv.total)}). Use Preview / Download PDF / WhatsApp from Recent Bills.`);
+     if(pendingWhatsApp&&pendingWhatsApp.invoiceNo===inv.no){
+      const cust=db.customers.find(x=>x.id===(result&&result.customerId))||
+       (result&&result.customerToken?{token:result.customerToken,phone:inv.phone}:null);
+      openWhatsAppInvoice(inv,cust,pendingWhatsApp.tab);pendingWhatsApp=null;
+     }})
     .catch(err=>{db.offlineQueue.push({type:"invoice",offlineId:inv.offlineId,payload,at:new Date().toISOString()});save();
+     if(pendingWhatsApp){pendingWhatsApp.tab?.close();pendingWhatsApp=null}
      notice="Error: Bill could not reach the server ("+err.message+"). Saved in offline queue — sync from Reports.";renderAdmin()});
    return;
   }
   if(offline)db.offlineQueue.push({type:"invoice",id:inv.id,offlineId:inv.offlineId,at:new Date().toISOString()});
   audit("create","invoice",inv.no,offline?"saved offline, queued for sync":"saved");
-  notice=`Bill ${inv.no} saved (${inr(inv.total)}). ${offline?"Offline: queued for sync.":""} Use Print A4 / WhatsApp from Recent Bills.`;save();renderAdmin()};
+  notice=`Bill ${inv.no} saved (${inr(inv.total)}). ${offline?"Offline: queued for sync.":""} Use Preview / Download PDF / WhatsApp from Recent Bills.`;save();renderAdmin();
+  if(pendingWhatsApp&&pendingWhatsApp.invoiceNo===inv.no){
+   if(offline){pendingWhatsApp.tab?.close();toast("Bill saved offline — send WhatsApp after sync")}
+   else openWhatsAppInvoice(inv,db.customers.find(x=>x.id===custId),pendingWhatsApp.tab);
+   pendingWhatsApp=null;
+  }};
 }
 function viewStock(){
  const list=db.stock.slice(0,LIM.pageSize); // paginated in production; never full table
@@ -1033,7 +1301,8 @@ function route(){
  notice="";noticeKind="error";
  if(captureRecovery()){renderRecovery();window.scrollTo(0,0);return}
  const h=location.hash||"#/";
- if(h.startsWith("#/c/"))renderCustomer(decodeURIComponent(h.slice(4)));
+ if(h.startsWith("#/c/")){const parts=h.slice(4).split("/");
+  renderCustomer(decodeURIComponent(parts[0]||""),parts[1]==="invoice"?decodeURIComponent(parts.slice(2).join("/")):"")}
  else if(h.startsWith("#/admin")&&(recoveryTokens||recoveryError))renderRecovery();
  else if(h.startsWith("#/admin"))renderAdmin();
  else renderHome();
