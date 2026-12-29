@@ -239,14 +239,21 @@ function renderHome(){
  <section class="section" id="visit" style="padding-top:10px"><div class="wrap">
  <div class="section-head" data-reveal><p class="eyebrow">Visit the showroom</p><h2>Book an appointment or video call</h2><p>Walk-ins welcome. For bridal viewing, book a slot and we will keep designs ready for you.</p></div>
  <div class="visit-grid">
+ <div>
  <div class="map-box"><div class="map-pin"><div class="label">${esc(SHOP.shortName)} · Jaynagar Road</div><div class="dot"></div></div></div>
- <div class="card"><h3 style="margin-top:0;font-size:24px">Showroom</h3><p><strong>${esc(SHOP.name)}</strong></p>
- <p class="muted">${esc(SHOP.address)}<br>Owner: ${esc(SHOP.owner)}<br>WhatsApp: ${SHOP.whatsapp} · Mobile: ${SHOP.mobile2}<br>Timing: ${esc(SHOP.timing)}</p>
- <p><a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(SHOP.name+", "+SHOP.address)}">Get Directions</a></p><h3>Book appointment / video call</h3><form id="visitForm"><div class="form" style="grid-template-columns:1fr 1fr">
- <div class="field"><label>Your Name</label><input name="name" required></div>
- <div class="field"><label>Mobile</label><input name="phone" inputmode="tel"></div></div>
- <div class="form" style="grid-template-columns:1fr 1fr"><div class="field"><label>Type</label><select name="type"><option>Showroom visit</option><option>Video call</option><option>Bridal consultation</option><option>Old gold exchange</option></select></div><div class="field"><label>Preferred Date</label><input name="date" type="date"></div></div><div class="field"><label>What are you looking for? (optional)</label><input name="want" placeholder="Bridal set, bangles, bartan..."></div>
- <button class="btn gold" style="width:100%">Request Appointment</button></form></div>
+ <div class="card" style="margin-top:16px"><h3>Showroom</h3>
+ <p class="muted" style="line-height:1.7;margin:8px 0"><strong style="color:var(--ink)">${esc(SHOP.name)}</strong><br>${esc(SHOP.address)}<br>Owner: ${esc(SHOP.owner)}<br>Timing: ${esc(SHOP.timing)}<br>WhatsApp: <strong style="color:var(--ink)">${SHOP.whatsapp}</strong> · Mobile: <strong style="color:var(--ink)">${SHOP.mobile2}</strong></p>
+ <a class="btn small" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(SHOP.name+", "+SHOP.address)}">Get Directions</a></div>
+ </div>
+ <form class="card" id="visitForm"><h3>Book appointment / video call</h3>
+ <div style="margin-top:14px">
+ <div class="form-grid-2">
+ <div class="field"><label>Your name</label><input name="name" required placeholder="Full name"></div>
+ <div class="field"><label>Mobile number</label><input name="phone" required inputmode="tel" placeholder="10-digit mobile"></div></div>
+ <div class="form-grid-2"><div class="field"><label>Type</label><select name="type"><option>Showroom visit</option><option>Video call</option><option>Bridal consultation</option><option>Old gold exchange</option></select></div><div class="field"><label>Preferred date</label><input name="date" type="date" required></div></div>
+ <div class="field"><label>What are you looking for? (optional)</label><textarea name="want" rows="2" placeholder="e.g. Bridal necklace set under ₹3 lakh"></textarea></div>
+ <button class="btn gold" type="submit" style="width:100%;padding:13px">Request Appointment</button>
+ </div></form>
  </div></div></section>
  </main>`+footer();
  initMotion();
