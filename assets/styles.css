@@ -105,15 +105,27 @@ em.accent{font-style:italic;color:var(--gold)}
 .map-pin{position:absolute;left:50%;top:44%;transform:translate(-50%,-100%);text-align:center}
 .map-pin .dot{width:18px;height:18px;background:var(--red);border:3px solid #fff;border-radius:50%;margin:8px auto 0;box-shadow:0 4px 14px rgba(0,0,0,.3)}
 .map-pin .label{background:var(--navy);color:#fff;padding:7px 14px;border-radius:10px;font-size:13px;white-space:nowrap;font-weight:700}
-.footer{background:#fff;color:var(--muted);border-top:1px solid var(--line);margin-top:20px}
-.footer .footer-grid{max-width:var(--max);margin:0 auto;padding:36px clamp(14px,3vw,32px);display:flex!important;flex-direction:row!important;flex-wrap:nowrap!important;gap:26px;align-items:flex-start}
-.footer .footer-grid>*{flex:1 1 0!important;min-width:0!important}
-.footer .footer-grid>*:first-child{flex:1.4 1 0!important}
-.footer .footer-grid>*{min-width:0}
-.footer h3,.footer h4{font-family:'Cormorant Garamond',serif;font-size:22px;margin:0 0 10px;color:var(--navy)}
-.footer a.btn{display:inline-flex;width:auto;margin-top:4px;line-height:1.4}
-.footer p,.footer a{font-size:14px;line-height:1.7;color:var(--muted)}.footer a{display:block;text-decoration:none}.footer a:hover{color:var(--gold)}
-.footer-bottom{border-top:1px solid var(--line);text-align:center;padding:14px;font-size:12.5px;color:var(--muted)}
+/* footer — premium 3-column (40/25/35), spec 29 Dec 2026 */
+.footer{--f-head:#172033;--f-body:#64748B;--f-accent:#C9A33B;--f-divider:#E5E7EB;background:#FFFFFF;color:var(--f-body);border-top:1px solid var(--f-divider);margin-top:20px}
+.footer .footer-grid{max-width:1400px;margin:0 auto;padding:56px clamp(20px,4vw,48px) 48px;display:grid;grid-template-columns:1.6fr 1fr 1.4fr;gap:clamp(32px,5vw,72px);align-items:start}
+.footer .footer-grid>*{min-width:0;overflow-wrap:break-word}
+.footer h3{font-family:'Cormorant Garamond',serif;font-size:26px;font-weight:600;line-height:1.15;margin:0 0 16px;color:var(--f-head)}
+.footer .footer-brand h3{font-size:30px;margin-bottom:14px}
+.footer p{font-size:15px;line-height:1.75;color:var(--f-body);margin:0}
+.footer .footer-brand p{max-width:480px}
+.footer .footer-contact p{line-height:1.9}
+.footer .footer-timing{margin-top:10px}
+.footer a{color:var(--f-body);text-decoration:none}
+.footer .footer-links a{display:block;font-size:15px;line-height:1.5;padding:5px 0;transition:color .2s ease,transform .2s ease}
+.footer .footer-links a:first-of-type{padding-top:0}
+.footer .footer-links a:hover{color:var(--f-accent);transform:translateX(3px)}
+.footer .footer-contact a{transition:color .2s ease}
+.footer .footer-contact a:hover{color:var(--f-accent)}
+.footer a.btn{display:inline-flex;width:auto;margin-top:18px;padding:12px 22px;border-radius:12px;border-color:transparent;background:linear-gradient(135deg,#D9B45C,var(--f-accent));color:#241a02;font-size:14.5px;font-weight:600;line-height:1.4;transition:transform .2s ease,box-shadow .2s ease,filter .2s ease}
+.footer a.btn:hover{transform:translateY(-1px);filter:brightness(1.04);box-shadow:0 8px 20px rgba(201,163,59,.35)}
+.footer-bottom{border-top:1px solid var(--f-divider);text-align:center;padding:22px clamp(16px,3vw,32px);font-size:13px;line-height:1.6;color:var(--f-body)}
+@media(max-width:960px){.footer .footer-grid{grid-template-columns:1fr 1fr;gap:36px clamp(28px,5vw,48px);padding:48px clamp(20px,4vw,40px) 40px}.footer .footer-brand{grid-column:1/-1}}
+@media(max-width:640px){.footer .footer-grid{grid-template-columns:1fr;gap:32px;padding:44px 20px 36px}.footer .footer-brand{grid-column:auto}.footer .footer-brand h3{font-size:27px}.footer h3{font-size:24px}}
 /* login + customer */
 .login-wrap{min-height:100vh;display:grid;place-items:center;padding:22px 14px;background:radial-gradient(900px 500px at 80% -10%,rgba(230,198,92,.35),transparent),linear-gradient(160deg,#fff,var(--gold-soft))}
 .login{width:min(440px,100%);background:var(--card);border-radius:22px;padding:32px 28px;box-shadow:0 30px 70px rgba(0,0,0,.4)}.login .brand{margin-bottom:6px}.login .btn{width:100%}.login .actions{display:grid;gap:10px;margin-top:16px}
@@ -227,5 +239,3 @@ html.js-reveal [data-reveal].revealed{opacity:1;transform:none;transition:opacit
 .art-gold2{background:linear-gradient(160deg,var(--gold2),var(--gold-soft))}
 .art-silver{background:linear-gradient(160deg,var(--muted),var(--navy-soft-text))}
 .art-bartan{background:linear-gradient(160deg,var(--navy2),var(--gold))}
-
-@media(max-width:640px){.footer .footer-grid{flex-direction:column!important;gap:18px}.footer .footer-grid>*{width:100%}}
