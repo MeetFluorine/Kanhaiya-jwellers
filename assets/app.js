@@ -533,7 +533,7 @@ function printInvoice(i){
  <div class="bill-boxes"><div class="bill-box"><strong>Bill To</strong><br>${esc(i.customerName)}<br>${esc(i.address||"")}${i.phone?"<br>Mob: "+esc(i.phone):""}</div>
  <div class="bill-box"><strong>Invoice No:</strong> ${esc(i.no)}<br><strong>Date:</strong> ${esc(i.date)}<br><strong>Payment:</strong> ${esc(i.paymentMode||"")}</div></div>
  <table><tr><th>No.</th><th>Description of Goods</th><th>HSN Code</th><th>Qty</th><th>Rate</th><th>Amount</th></tr>
- ${i.items.map((x,idx)=>`<tr><td>${idx+1}</td><td>${esc(x.description)}${x.weight?`<br><small>Weight: ${x.weight} g ${esc(x.purity||"")}</small>`:""}</td><td>${esc(x.hsn)}</td><td>${x.qty}</td><td>${inr(x.rate)}</td><td>${inr(x.amount)}</td></tr>`).join("")}
+ ${i.items.map((x,idx)=>`<tr><td>${idx+1}</td><td>${esc(x.description)}${x.weight?`<br><small>Weight: ${x.weight} g ${esc(x.purity||"")}</small>`:""}${x.making?`<br><small>Making charges: ${inr(x.making)}</small>`:""}</td><td>${esc(x.hsn)}</td><td>${x.qty}</td><td>${inr(x.rate)}</td><td>${inr(x.amount)}</td></tr>`).join("")}
  </table>
  <div style="display:flex;justify-content:space-between;gap:30px;margin-top:16px;align-items:flex-start">
  <div style="flex:1"><div class="words"><strong>Amount in Words:</strong><br>${esc(amountWords(i.total))}</div>
@@ -566,106 +566,201 @@ async function pushInvoice(payload){
   note:"Paid at billing",created_by:api.session()&&api.session().user?api.session().user.id:null});
  return saved;
 }
-let billRows=[{stockId:"",description:"",hsn:"7113",qty:1,rate:0,gst:3,weight:"",purity:""}];
+const newBillRow=()=>({stockId:"",stockPrice:0,category:"gold",description:"",hsn:"7113",qty:1,rate:db.rates.k22||0,gst:3,weight:"",purity:"22K",making:0});
+let billRows=[newBillRow()];
 function viewBilling(){
  const cust=db.customers.filter(c=>!c.deleted), stock=db.stock.filter(s=>!s.deleted&&s.qty>0);
- $("#adminView").innerHTML=head("New Bill","Scan a tag or add items manually — metal, making, old-gold exchange and GST calculate live.","GST Billing · POS")+`
- <form id="billForm"><div class="billing-grid"><div>
- <div class="card"><h3 style="margin-top:0">Customer</h3><div class="form">
- <div class="field"><label>Existing Customer</label><select id="billCustomer"><option value="">New / walk-in customer</option>${cust.map(c=>`<option value="${c.id}">${esc(c.name)} — ${esc(c.phone||"")}</option>`).join("")}</select></div>
- <div class="field"><label>Customer Name *</label><input id="billName" required></div>
- <div class="field"><label>Mobile / WhatsApp</label><input id="billPhone" inputmode="tel"></div>
- <div class="field"><label>Address</label><input id="billAddress"></div>
- </div></div>
- <h3>Add item</h3><div id="billRows"></div>
- <div class="toolbar"><button type="button" class="btn small" id="addRow">+ Add Item</button>
- <label style="text-transform:none;letter-spacing:0;font-size:13px"><input type="checkbox" id="simulateOffline" style="width:auto;min-height:0"> Simulate offline (test sync queue)</label></div>
- <div class="card"><h3 style="margin-top:0">Old gold exchange</h3><div class="form">
+ const rateFor=(cat,purity)=>cat==="silver"?(db.rates.silver||0):cat==="gold"?(purity==="18K"?db.rates.k18:purity==="24K"?db.rates.k24:db.rates.k22)||0:0;
+ const isMetal=r=>r.category==="gold"||r.category==="silver";
+ const productValue=r=>r.stockPrice>0?(Number(r.qty)||0)*r.stockPrice:isMetal(r)?(Number(r.qty)||0)*(Number(r.weight)||0)*(Number(r.rate)||0):(Number(r.qty)||0)*(Number(r.rate)||0);
+ const itemAmount=r=>productValue(r)+(Number(r.making)||0);
+ $("#adminView").innerHTML=head("New Jewellery Bill","Customer, product and payment in one clean flow — GST calculates automatically at today's live rate.","New Bill")+`
+ <form id="billForm"><div class="billing-grid"><div class="bill-main">
+ <section class="card bill-section"><div class="bill-sec-head"><span class="bill-step">1</span><div><h3>Customer details</h3><p>Select an existing customer, or enter name and mobile.</p></div></div>
+ <div class="form bill-form">
+ <div class="field span2"><label>Existing Customer</label><select id="billCustomer"><option value="">New / walk-in customer</option>${cust.map(c=>`<option value="${c.id}">${esc(c.name)} — ${esc(c.phone||"")}</option>`).join("")}</select></div>
+ <div class="field"><label>Customer Name *</label><input id="billName" required placeholder="Customer name" autocomplete="name"></div>
+ <div class="field"><label>Mobile Number</label><input id="billPhone" inputmode="tel" placeholder="Mobile number" autocomplete="tel"></div>
+ </div>
+ <details class="bill-expand"><summary>Address <span>Optional</span></summary><div class="field" style="margin:10px 0 2px"><label>Address</label><input id="billAddress" placeholder="Village / town"></div></details>
+ </section>
+ <section class="card bill-section"><div class="bill-sec-head"><span class="bill-step">2</span><div><h3>Add product</h3><p>Amount calculates from weight and today's live rate.</p></div></div>
+ <div id="billRows"></div>
+ <button type="button" class="btn bill-add-item" id="addRow">+ Add Item</button>
+ <label class="bill-offline"><input type="checkbox" id="simulateOffline"> Simulate offline (test sync queue)</label>
+ </section>
+ <section class="card bill-section"><div class="bill-sec-head"><span class="bill-step">3</span><div><h3>Additional adjustments</h3><p>Open only when needed.</p></div></div>
+ <details class="bill-expand" id="oldGoldBox"><summary>Old gold exchange <span>Optional</span><b id="oldGoldVal"></b></summary>
+ <div class="form bill-form" style="margin-top:12px">
  <div class="field"><label>Old Gold Weight (g)</label><input id="oldWeight" type="number" min="0" step="0.001" value="0"></div>
- <div class="field"><label>Exchange Rate (₹/g)</label><input id="oldRate" type="number" min="0" step="0.01" value="0"></div></div>
- <p class="muted small">Set weight to 0 if there is no exchange. Exchange is recorded as a line on the bill.</p></div>
- <div class="card" style="margin-top:16px"><h3 style="margin-top:0">Split payment</h3><div class="form">
+ <div class="field"><label>Exchange Rate (₹/g)</label><input id="oldRate" type="number" min="0" step="0.01" value="${db.rates.k22||0}"></div></div>
+ <p class="muted small" style="margin:0">Exchange appears as a separate line on the bill.</p></details>
+ <details class="bill-expand" id="discountBox"><summary>Discount <span>Optional</span><b id="discountVal"></b></summary>
+ <div class="form bill-form" style="margin-top:12px">
+ <div class="field"><label>Discount Amount (₹)</label><input id="billDiscount" type="number" min="0" step="0.01" value="0"></div></div>
+ <p class="muted small" style="margin:0">GST recalculates automatically after discount.</p></details>
+ <div class="bill-gst-note"><span>GST calculation</span><b>Automatic</b></div>
+ </section>
+ </div><aside class="bill-side">
+ <div class="invoice-preview bill-summary-card" id="billSummary"></div>
+ <div class="card bill-payment"><h3>Payment</h3>
+ <div class="pay-modes" role="radiogroup" aria-label="Payment mode">
+ ${[["cash","Cash"],["upi","UPI"],["card","Card"]].map(m=>`<button type="button" class="pay-mode${m[0]==="cash"?" active":""}" data-paymode="${m[0]}">${m[1]}</button>`).join("")}
+ </div>
+ <div class="field" style="margin:14px 0 0"><label>Paid Amount (₹)</label><input id="billPaidInput" type="number" min="0" step="0.01" value="0"></div>
+ <div class="khata-row"><span>Remaining Khata balance</span><b id="khataBalance">₹0</b></div>
+ <details class="bill-expand"><summary>Split payment <span>Optional</span></summary>
+ <div class="form bill-form split-form" style="margin-top:12px">
  <div class="field"><label>Cash ₹</label><input id="payCash" type="number" min="0" step="0.01" value="0"></div>
  <div class="field"><label>UPI ₹</label><input id="payUpi" type="number" min="0" step="0.01" value="0"></div>
  <div class="field"><label>Card ₹</label><input id="payCard" type="number" min="0" step="0.01" value="0"></div></div>
+ <p class="muted small" style="margin:0">Paid amount updates automatically from the split.</p></details>
  <input type="hidden" id="billPaid" value="0"><input type="hidden" id="billMode" value="credit">
- <p class="muted small">Paid now and balance to khata are shown in the summary. Leave all zero for full khata.</p></div>
- </div><div>
- <div class="invoice-preview" id="billSummary"></div>
- <div class="actions"><button class="btn gold">Save Bill</button><button type="button" class="btn navy" id="previewBill">Preview Invoice</button>
- <button type="button" class="btn" id="downloadBill">Download Invoice</button><button type="button" class="btn whatsapp" id="waBill">WhatsApp Bill</button></div>
- <div class="check-box" id="mistakeCheck"></div>
- <div class="link-box"><small>Customer's private account link</small><div class="url" id="custLinkUrl">${esc(location.host)}/#/c/…</div>
- <p>This link goes with the WhatsApp bill. The customer opens it — no login — and sees balance, purchases, payments, girvi and scheme.</p>
- <div class="btns"><button type="button" class="btn small" id="copyCustLink">Copy Link</button></div></div>
- </div></div></form>
+ <div class="actions bill-actions"><button class="btn gold bill-save">Save Bill</button>
+ <div class="bill-actions-row"><button type="button" class="btn navy" id="previewBill">Preview Invoice</button>
+ <button type="button" class="btn whatsapp" id="waBill">WhatsApp Bill</button></div></div>
+ <div class="check-box bill-check" id="mistakeCheck"></div>
+ <div class="bill-link-row"><span id="custLinkUrl">${esc(location.host)}/#/c/…</span><button type="button" class="btn small" id="copyCustLink">Copy Link</button></div>
+ </div>
+ </aside></div></form>
  <h3>Recent Bills</h3>${invoiceTable(db.invoices.filter(i=>!i.deleted).slice(-10).reverse())}`;
  const rowsEl=$("#billRows");
+ let payMode="cash";
+ function purityOptions(r){
+  if(r.category==="gold")return ["22K","18K","24K"];
+  if(r.category==="silver")return ["925 Silver","999 Silver"];
+  return [""];
+ }
  function drawRows(){
-  rowsEl.innerHTML=billRows.map((r,idx)=>`<div class="card" style="margin-bottom:12px"><div class="form">
-  <div class="field"><label>From Stock (optional)</label><select data-r="${idx}" data-k="stockId"><option value="">Manual item</option>${stock.map(s=>`<option value="${s.id}" ${r.stockId===s.id?"selected":""}>${esc(s.name)} (${s.qty} left)</option>`).join("")}</select></div>
-  <div class="field"><label>Description *</label><input data-r="${idx}" data-k="description" value="${esc(r.description)}" required></div>
-  <div class="field"><label>HSN Code *</label><input data-r="${idx}" data-k="hsn" value="${esc(r.hsn)}" required></div>
-  <div class="field"><label>Qty *</label><input data-r="${idx}" data-k="qty" type="number" step="0.001" min="0" value="${r.qty}"></div>
-  <div class="field"><label>Rate (₹) *</label><input data-r="${idx}" data-k="rate" type="number" step="0.01" min="0" value="${r.rate}"></div>
-  <div class="field"><label>GST %</label><select data-r="${idx}" data-k="gst">${[0,3,5,12,18,28].map(g=>`<option ${Number(r.gst)===g?"selected":""}>${g}</option>`).join("")}</select></div>
-  <div class="field"><label>Weight (g, jewellery)</label><input data-r="${idx}" data-k="weight" type="number" step="0.001" min="0" value="${esc(r.weight)}"></div>
-  <div class="field"><label>Purity</label><input data-r="${idx}" data-k="purity" value="${esc(r.purity)}" placeholder="22K / 18K"></div>
-  </div><div class="toolbar"><strong>Amount: ${inr((Number(r.qty)||0)*(Number(r.rate)||0))}</strong>${billRows.length>1?`<button type="button" class="btn small danger" data-delrow="${idx}">Remove</button>`:""}</div></div>`).join("");
-  $$("[data-r]",rowsEl).forEach(inp=>inp.oninput=inp.onchange=()=>{const r=billRows[+inp.dataset.r];r[inp.dataset.k]=inp.value;
-   if(inp.dataset.k==="stockId"&&inp.value){const s=db.stock.find(x=>x.id===inp.value);Object.assign(r,{description:s.name,hsn:s.hsn,rate:s.rate,gst:s.gst,weight:s.weight||"",purity:s.purity||""});drawRows()}
-   summary()});
-  $$("[data-delrow]",rowsEl).forEach(b=>b.onclick=()=>{billRows.splice(+b.dataset.delrow,1);drawRows();summary()});
+  rowsEl.innerHTML=billRows.map((r,idx)=>`<div class="bill-item">
+  <div class="bill-item-head"><strong>Item ${idx+1}</strong><span class="bill-item-amount" id="itemAmount${idx}">${inr(itemAmount(r))}</span>
+  ${billRows.length>1?`<button type="button" class="btn small danger" data-delrow="${idx}">Remove</button>`:""}</div>
+  <div class="field" style="margin-bottom:10px"><label>From Stock (optional)</label><select data-r="${idx}" data-k="stockId"><option value="">Manual item</option>${stock.map(s=>`<option value="${s.id}" ${r.stockId===s.id?"selected":""}>${esc(s.name)} (${s.qty} left)</option>`).join("")}</select></div>
+  <div class="form bill-form bill-item-form">
+  <div class="field"><label>Product Category</label><select data-r="${idx}" data-k="category">
+   ${[["gold","Gold Jewellery"],["silver","Silver"],["bartan","Bartan"],["other","Other"]].map(c=>`<option value="${c[0]}" ${r.category===c[0]?"selected":""}>${c[1]}</option>`).join("")}</select></div>
+  <div class="field span2"><label>Product Name *</label><input data-r="${idx}" data-k="description" value="${esc(r.description)}" required placeholder="e.g. Gold necklace"></div>
+  <div class="field"><label>Quantity *</label><input data-r="${idx}" data-k="qty" type="number" step="0.001" min="0" value="${r.qty}"></div>
+  ${isMetal(r)?`<div class="field"><label>Weight (grams) *</label><input data-r="${idx}" data-k="weight" type="number" step="0.001" min="0" value="${esc(r.weight)}" placeholder="0.000"></div>
+  <div class="field"><label>Purity</label><select data-r="${idx}" data-k="purity">${purityOptions(r).map(p=>`<option ${r.purity===p?"selected":""}>${p}</option>`).join("")}</select></div>
+  <div class="field"><label>${r.category==="gold"?"Gold":"Silver"} Rate / gram (₹) *</label><input data-r="${idx}" data-k="rate" type="number" step="0.01" min="0" value="${r.rate}"></div>`
+  :`<div class="field"><label>Price / piece (₹) *</label><input data-r="${idx}" data-k="rate" type="number" step="0.01" min="0" value="${r.rate}"></div>`}
+  <div class="field"><label>Making Charges (₹)</label><input data-r="${idx}" data-k="making" type="number" step="0.01" min="0" value="${r.making||0}"></div>
+  </div>
+  <div class="bill-item-foot">
+  <label>HSN <input data-r="${idx}" data-k="hsn" value="${esc(r.hsn)}" required></label>
+  <label>GST <select data-r="${idx}" data-k="gst">${[0,3,5,12,18,28].map(g=>`<option ${Number(r.gst)===g?"selected":""}>${g}</option>`).join("")}</select>%</label>
+  <span id="itemBreak${idx}">${breakText(r)}</span></div>
+  </div>`).join("");
+  $$("[data-r]",rowsEl).forEach(inp=>inp.oninput=inp.onchange=()=>{
+   const r=billRows[+inp.dataset.r],k=inp.dataset.k;
+   if(k==="stockId"){
+    r.stockId=inp.value;
+    if(inp.value){const s=db.stock.find(x=>x.id===inp.value);
+     const cat=s.category==="gold"?"gold":s.category==="silver"?"silver":s.category==="utensil"?"bartan":"other";
+     Object.assign(r,{category:cat,description:s.name,hsn:s.hsn||"7113",gst:s.gst,weight:s.weight||"",purity:s.purity||(cat==="gold"?"22K":cat==="silver"?"925 Silver":""),rate:rateFor(cat,s.purity)||s.rate,stockPrice:Number(s.rate)||0,making:0});
+    }else r.stockPrice=0;
+    drawRows();return;
+   }
+   r[k]=inp.value;
+   if(k==="category"){
+    r.stockPrice=0;
+    r.purity=r.category==="gold"?"22K":r.category==="silver"?"925 Silver":"";
+    r.hsn=isMetal(r)?"7113":r.category==="bartan"?"7323":r.hsn;
+    r.gst=isMetal(r)?3:18;
+    r.rate=rateFor(r.category,r.purity);
+    drawRows();return;
+   }
+   if(k==="purity"&&r.category==="gold"){r.rate=rateFor("gold",r.purity);drawRows();return}
+   if(["weight","rate","making"].includes(k))r.stockPrice=0;
+   const amtEl=$("#itemAmount"+inp.dataset.r),brEl=$("#itemBreak"+inp.dataset.r);
+   if(amtEl)amtEl.textContent=inr(itemAmount(r));
+   if(brEl)brEl.textContent=breakText(r);
+   summary();
+  });
+  $$("[data-delrow]",rowsEl).forEach(b=>b.onclick=()=>{billRows.splice(+b.dataset.delrow,1);drawRows()});
   summary();
  }
- function paidNow(){const cash=Number($("#payCash").value)||0,upi=Number($("#payUpi").value)||0,card=Number($("#payCard").value)||0;
-  const paid=cash+upi+card;$("#billPaid").value=paid;
-  $("#billMode").value=paid===0?"credit":(cash&&!upi&&!card)?"cash":(upi&&!cash&&!card)?"upi":(card&&!cash&&!upi)?"card":"mixed";
-  return paid}
+ function breakText(r){
+  const making=Number(r.making)||0;
+  if(r.stockPrice>0)return `Stock price ${inr(productValue(r))}${making?` + making ${inr(making)}`:""}`;
+  if(isMetal(r))return `${r.qty||0} × ${r.weight||0}g × ${inr(r.rate)} = ${inr(productValue(r))}${making?` + making ${inr(making)}`:""}`;
+  return `${r.qty||0} × ${inr(r.rate)} = ${inr(productValue(r))}${making?` + making ${inr(making)}`:""}`;
+ }
+ function paidNow(){
+  const cash=Number($("#payCash").value)||0,upi=Number($("#payUpi").value)||0,card=Number($("#payCard").value)||0;
+  const split=cash+upi+card;
+  let paid;
+  if(split>0){paid=split;$("#billPaidInput").value=split;
+   $("#billMode").value=(cash&&!upi&&!card)?"cash":(upi&&!cash&&!card)?"upi":(card&&!cash&&!upi)?"card":"mixed";
+  }else{paid=Number($("#billPaidInput").value)||0;$("#billMode").value=paid>0?payMode:"credit"}
+  $("#billPaid").value=paid;
+  return paid;
+ }
  function calc(){
-  let taxable=0,cgst=0,sgst=0;
-  const items=billRows.map(r=>{const amount=(Number(r.qty)||0)*(Number(r.rate)||0);const tax=amount*(Number(r.gst)||0)/100;taxable+=amount;cgst+=tax/2;sgst+=tax/2;
-   return {...r,qty:Number(r.qty),rate:Number(r.rate),gst:Number(r.gst),amount}});
+  let productTotal=0,makingTotal=0,taxFull=0;
+  const items=billRows.map(r=>{
+   const product=productValue(r),making=Number(r.making)||0,amount=product+making;
+   productTotal+=product;makingTotal+=making;taxFull+=amount*(Number(r.gst)||0)/100;
+   return {stockId:r.stockId,category:r.category,description:r.description,hsn:r.hsn,qty:Number(r.qty),
+    rate:Number(r.rate),gst:Number(r.gst),weight:isMetal(r)?Number(r.weight)||0:0,purity:r.purity||"",making,amount};
+  });
+  const subtotal=productTotal+makingTotal;
+  const discount=Math.max(0,Number($("#billDiscount").value)||0);
+  const taxFactor=subtotal>0?Math.max(0,subtotal-discount)/subtotal:0;
+  const cgst=taxFull*taxFactor/2,sgst=taxFull*taxFactor/2;
   const ow=Number($("#oldWeight").value)||0,orate=Number($("#oldRate").value)||0,exchange=ow*orate;
-  if(exchange>0){items.push({stockId:"",description:"Old gold exchange",hsn:"7113",qty:ow,rate:-orate,gst:0,weight:ow,purity:"",amount:-exchange});taxable-=exchange}
+  if(discount>0)items.push({stockId:"",category:"discount",description:"Discount",hsn:"7113",qty:1,rate:-discount,gst:0,weight:0,purity:"",making:0,amount:-discount});
+  if(exchange>0)items.push({stockId:"",category:"exchange",description:"Old gold exchange",hsn:"7113",qty:ow,rate:-orate,gst:0,weight:ow,purity:"",making:0,amount:-exchange});
+  const taxable=subtotal-discount-exchange;
   const raw=taxable+cgst+sgst,total=Math.round(raw);
-  return {items,taxable,cgst,sgst,round:total-raw,total,exchange};
+  return {items,productTotal,makingTotal,subtotal,discount,exchange,taxable,cgst,sgst,gstTotal:cgst+sgst,round:total-raw,total};
  }
  function billErrors(c,paid){const errors=[];
   if(!$("#billName").value.trim())errors.push("Customer name is required.");
-  billRows.forEach((r,i)=>{if(!String(r.description).trim())errors.push(`Item ${i+1}: description missing.`);
+  const phone=$("#billPhone").value.trim().replace(/\D/g,"");
+  if(phone&&!(phone.length>=10&&phone.length<=13))errors.push("Mobile number looks incomplete.");
+  billRows.forEach((r,i)=>{
+   if(!String(r.description).trim())errors.push(`Item ${i+1}: product name missing.`);
    if(!/^\d{4,8}$/.test(String(r.hsn)))errors.push(`Item ${i+1}: HSN must be 4-8 digits.`);
-   if(!(Number(r.qty)>0))errors.push(`Item ${i+1}: qty must be more than 0.`);
-   if(!(Number(r.rate)>0))errors.push(`Item ${i+1}: rate must be more than 0.`);
-   if(r.stockId){const st=db.stock.find(x=>x.id===r.stockId);if(st&&Number(r.qty)>st.qty)errors.push(`Item ${i+1}: only ${st.qty} in stock.`)}});
-  if(paid<0||paid>c.total)errors.push("Amount paid cannot be more than bill total.");
+   if(!(Number(r.qty)>0))errors.push(`Item ${i+1}: quantity must be more than 0.`);
+   if(!(Number(r.rate)>0)&&!(r.stockPrice>0))errors.push(`Item ${i+1}: rate must be more than 0.`);
+   if(isMetal(r)&&!(Number(r.weight)>0))errors.push(`Item ${i+1}: weight (grams) is required for ${r.category}.`);
+   if((Number(r.making)||0)<0)errors.push(`Item ${i+1}: making charges cannot be negative.`);
+   if(r.stockId){const st=db.stock.find(x=>x.id===r.stockId);if(st&&Number(r.qty)>st.qty)errors.push(`Item ${i+1}: only ${st.qty} in stock.`)}
+  });
+  if(c.discount>c.subtotal)errors.push("Discount cannot be more than product + making total.");
+  if(c.exchange>Math.max(0,c.subtotal-c.discount))errors.push("Old gold exchange cannot be more than the bill value.");
+  if(paid<0||paid>c.total)errors.push("Paid amount cannot be more than total payable.");
   return errors}
  function summary(){const c=calc(),paid=paidNow();
-  $("#billSummary").innerHTML=`<p class="eyebrow">${esc(SHOP.shortName)}</p><h3 style="margin:0 0 10px">Tax Invoice Summary</h3>
-  <div class="tot-row"><span>Metal + making</span><b class="num">${inr(c.taxable+c.exchange)}</b></div>
+  $("#billSummary").innerHTML=`<p class="eyebrow">${esc(SHOP.shortName)}</p><h3 style="margin:0 0 10px">Invoice summary</h3>
+  <div class="tot-row"><span>Product total</span><b class="num">${inr(c.productTotal)}</b></div>
+  <div class="tot-row"><span>Making charges</span><b class="num">${inr(c.makingTotal)}</b></div>
+  ${c.discount?`<div class="tot-row"><span>Less: discount</span><b class="num">− ${inr(c.discount)}</b></div>`:""}
   ${c.exchange?`<div class="tot-row"><span>Less: old gold exchange</span><b class="num">− ${inr(c.exchange)}</b></div>`:""}
-  <div class="tot-row"><span>Taxable value</span><b class="num">${inr(c.taxable)}</b></div>
-  <div class="tot-row"><span>CGST</span><b class="num">${inr(c.cgst)}</b></div>
-  <div class="tot-row"><span>SGST</span><b class="num">${inr(c.sgst)}</b></div>
-  <div class="tot-row"><span>Round off</span><b class="num">${inr(c.round)}</b></div>
+  <div class="tot-row"><span>GST (CGST ${inr(c.cgst)} + SGST ${inr(c.sgst)})</span><b class="num">${inr(c.gstTotal)}</b></div>
+  ${Math.abs(c.round)>=0.01?`<div class="tot-row"><span>Round off</span><b class="num">${inr(c.round)}</b></div>`:""}
   <div class="tot-row grand"><span>Total payable</span><span class="num">${inr(c.total)}</span></div>
-  <div class="tot-row"><span>Paid now</span><b class="num">${inr(paid)}</b></div>
-  <div class="tot-row"><span>Balance to khata</span><b class="num">${inr(Math.max(0,c.total-paid))}</b></div>
-  <p class="muted small">${esc(amountWords(c.total))}</p>`;
+  <p class="muted small" style="margin:8px 0 0">${esc(amountWords(c.total))}</p>`;
+  $("#khataBalance").textContent=inr(Math.max(0,c.total-paid));
+  $("#oldGoldVal").textContent=c.exchange?"− "+inr(c.exchange):"";
+  $("#discountVal").textContent=c.discount?"− "+inr(c.discount):"";
   const errs=billErrors(c,paid);
-  $("#mistakeCheck").innerHTML=`<h3>Mistake check <span class="muted small">— verified before the bill is made</span></h3>`+
+  $("#mistakeCheck").innerHTML=`<h3>Mistake check</h3>`+
    (errs.length?errs.map(e=>`<div class="check-row bad"><span class="check-dot bad">!</span>${esc(e)}</div>`).join("")
-    :`<div class="check-row ok"><span class="check-dot ok">✓</span>Customer, items, HSN, qty, rate and payment look correct.</div>`);
+    :`<div class="check-row ok"><span class="check-dot ok">✓</span>Customer, product, weight, rate and payment look correct.</div>`);
   const sel=db.customers.find(x=>x.id===$("#billCustomer").value);
   $("#custLinkUrl").textContent=sel?customerLink(sel):location.host+"/#/c/… (created on save)";}
  function draftInvoice(){const c=calc(),paid=paidNow();
   return {no:"KJ-"+db.invoiceSeq,date:today(),customerName:$("#billName").value.trim()||"Customer",phone:$("#billPhone").value.trim(),
    address:$("#billAddress").value.trim(),items:c.items,taxable:c.taxable,cgst:c.cgst,sgst:c.sgst,round:c.round,total:c.total,paid,paymentMode:$("#billMode").value}}
- ["#payCash","#payUpi","#payCard","#oldWeight","#oldRate","#billName"].forEach(sel=>$(sel).oninput=summary);
+ ["#payCash","#payUpi","#payCard","#billPaidInput","#oldWeight","#oldRate","#billDiscount","#billName","#billPhone"].forEach(sel=>$(sel).oninput=summary);
+ $$("[data-paymode]").forEach(b=>b.onclick=()=>{payMode=b.dataset.paymode;
+  $$("[data-paymode]").forEach(x=>x.classList.toggle("active",x===b));summary()});
  $("#billCustomer").onchange=e=>{const c=db.customers.find(x=>x.id===e.target.value);if(c){$("#billName").value=c.name;$("#billPhone").value=c.phone||"";$("#billAddress").value=c.address||""}summary()};
- $("#addRow").onclick=()=>{billRows.push({stockId:"",description:"",hsn:"7113",qty:1,rate:0,gst:3,weight:"",purity:""});drawRows()};
+ $("#addRow").onclick=()=>{billRows.push(newBillRow());drawRows()};
  $("#previewBill").onclick=()=>printInvoice(draftInvoice());
- $("#downloadBill").onclick=()=>printInvoice(draftInvoice());
  $("#waBill").onclick=()=>{const i=draftInvoice();window.open(waLink(i.phone,`Namaste ${i.customerName}, your bill at ${SHOP.name} is ${inr(i.total)}. Paid: ${inr(i.paid)}. Balance: ${inr(Math.max(0,i.total-i.paid))}. Thank you.`),"_blank")};
  $("#copyCustLink").onclick=async()=>{const sel=db.customers.find(x=>x.id===$("#billCustomer").value);
   if(!sel){toast("Select an existing customer, or save the bill first");return}
@@ -683,7 +778,7 @@ function viewBilling(){
   if(paid>0)db.payments.push({id:uid("p"),customerId:custId,invoiceNo:inv.no,amount:paid,mode:inv.paymentMode,date:today(),note:"Paid at billing"});
   c.items.forEach(r=>{if(r.stockId){const s=db.stock.find(x=>x.id===r.stockId);if(s)s.qty=Math.max(0,s.qty-r.qty)}});
   const offline=$("#simulateOffline").checked||!navigator.onLine;
-  billRows=[{stockId:"",description:"",hsn:"7113",qty:1,rate:0,gst:3,weight:"",purity:""}];
+  billRows=[newBillRow()];
   if(LIVE){
    const payload={invoice:inv,newCustomer:newCust};
    if(offline){db.offlineQueue.push({type:"invoice",offlineId:inv.offlineId,payload,at:new Date().toISOString()});save();
@@ -699,7 +794,6 @@ function viewBilling(){
   audit("create","invoice",inv.no,offline?"saved offline, queued for sync":"saved");
   notice=`Bill ${inv.no} saved (${inr(inv.total)}). ${offline?"Offline: queued for sync.":""} Use Print A4 / WhatsApp from Recent Bills.`;save();renderAdmin()};
 }
-
 function viewStock(){
  const list=db.stock.slice(0,LIM.pageSize); // paginated in production; never full table
  $("#adminView").innerHTML=head("Stock & QR Tags","Every piece has its own tag with weight, purity and HUID. Deleted items can be restored.","Inventory")+((db.stock.some(x=>!x.deleted&&!x.huid&&x.category==="gold"))?`<div class="alert-banner"><strong>Stock alerts:</strong> ${db.stock.filter(x=>!x.deleted&&!x.huid&&x.category==="gold").length} gold tag(s) missing HUID.</div>`:"")+`

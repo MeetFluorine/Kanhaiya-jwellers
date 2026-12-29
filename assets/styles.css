@@ -487,3 +487,66 @@ html.js-reveal [data-reveal].revealed{opacity:1;transform:none;transition:opacit
 .login-secure{display:flex;align-items:center;justify-content:center;gap:7px;margin:22px 0 0;padding-top:18px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted);font-weight:600}
 .login-secure svg{width:16px;height:16px;color:var(--gold)}
 @media(max-width:560px){.login{padding:34px 24px 28px;border-radius:22px}.login .brand .logo-full{height:62px;max-width:270px}.login h1{font-size:33px}.login-sub{font-size:14px}}
+
+/* New Jewellery Bill — proposed compact layout */
+.bill-main{display:grid;gap:16px;min-width:0}
+.bill-section{padding:20px}
+.bill-sec-head{display:flex;gap:12px;align-items:flex-start;margin-bottom:16px}
+.bill-sec-head h3{margin:0;font-size:21px}
+.bill-sec-head p{margin:3px 0 0;color:var(--muted);font-size:13px;line-height:1.5}
+.bill-step{flex:0 0 30px;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#E3C15B,#C9A33B);color:#241A02;font-weight:800;font-size:14px}
+.bill-form{grid-template-columns:1fr 1fr}
+.bill-form .span2{grid-column:1/-1}
+.bill-item{border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px;background:#fffdf7}
+.bill-item-head{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.bill-item-head strong{font-size:15px}
+.bill-item-amount{margin-left:auto;font-size:19px;font-weight:800;color:var(--navy)}
+.bill-item-form{grid-template-columns:repeat(3,1fr)}
+.bill-item-form .span2{grid-column:span 2}
+.bill-item-foot{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;border-top:1px dashed var(--line);padding-top:11px;font-size:13px;color:var(--muted)}
+.bill-item-foot label{display:flex;align-items:center;gap:6px;margin:0;text-transform:none;letter-spacing:0;font-size:13px}
+.bill-item-foot input{width:78px;min-height:34px;padding:5px 8px;font-size:13.5px}
+.bill-item-foot select{width:64px;min-height:34px;padding:5px 6px;font-size:13.5px}
+.bill-item-foot span{margin-left:auto;font-weight:700;color:var(--navy);text-align:right}
+.bill-add-item{width:100%;border:1.5px dashed var(--gold);background:var(--gold-soft);color:var(--navy);font-weight:800}
+.bill-offline{display:flex;gap:8px;align-items:center;margin:12px 0 0;text-transform:none;letter-spacing:0;font-size:13px;font-weight:600}
+.bill-offline input{width:auto;min-height:0}
+.bill-expand{border:1px solid var(--line);border-radius:12px;padding:13px 15px;margin-bottom:10px;background:#fff}
+.bill-expand summary{cursor:pointer;font-weight:800;font-size:15px;color:var(--navy);display:flex;align-items:center;gap:9px;list-style:none}
+.bill-expand summary::-webkit-details-marker{display:none}
+.bill-expand summary::after{content:"▾";margin-left:auto;color:var(--gold);font-size:15px;transition:transform .2s}
+.bill-expand[open] summary::after{transform:rotate(180deg)}
+.bill-expand summary span{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);background:var(--gold-soft);border-radius:999px;padding:3px 9px}
+.bill-expand summary b{color:#b3261e;font-size:14px}
+.bill-gst-note{display:flex;justify-content:space-between;align-items:center;padding:13px 15px;border:1px solid var(--line);border-radius:12px;background:#fff;font-weight:800;color:var(--navy)}
+.bill-gst-note b{color:var(--gold);font-size:13px;letter-spacing:.06em;text-transform:uppercase}
+.bill-side{display:grid;gap:16px;align-content:start;min-width:0;position:sticky;top:24px}
+.bill-summary-card{position:static}
+.bill-payment h3{margin:0 0 14px}
+.pay-modes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.pay-mode{min-height:46px;border:1.5px solid var(--line);border-radius:12px;background:#fff;font-weight:800;font-size:15px;color:var(--navy);cursor:pointer;transition:all .15s}
+.pay-mode.active{border-color:var(--gold);background:linear-gradient(135deg,#E3C15B,#C9A33B);color:#241A02;box-shadow:0 6px 16px rgba(201,163,59,.28)}
+.khata-row{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:14px 0;padding:13px 15px;border-radius:12px;background:var(--gold-soft);font-weight:700;color:var(--navy)}
+.khata-row b{font-size:19px}
+.split-form{grid-template-columns:repeat(3,1fr)}
+.bill-actions{display:grid;gap:10px;margin-top:16px}
+.bill-save{width:100%;min-height:52px;font-size:16px;font-weight:800}
+.bill-actions-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.bill-actions-row .btn{width:100%}
+.bill-check{margin-top:16px;padding:12px 14px}
+.bill-check h3{font-size:16px;margin:0 0 6px}
+.bill-link-row{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:12.5px;color:var(--muted)}
+.bill-link-row span{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:700}
+@media(max-width:1080px){.bill-side{order:2;position:static}}
+@media(max-width:640px){
+ .bill-section{padding:16px}
+ .bill-form{grid-template-columns:1fr 1fr;gap:0 10px}
+ .bill-item{padding:14px}
+ .bill-item-form{grid-template-columns:1fr 1fr}
+ .bill-item-form>.field:first-child{grid-column:1/-1}
+ .bill-item-form .span2{grid-column:1/-1}
+ .bill-item-foot span{margin-left:0;width:100%;text-align:left}
+ .split-form{grid-template-columns:repeat(3,1fr);gap:0 8px}
+ .bill-actions-row{grid-template-columns:1fr 1fr}
+ .pay-mode{min-height:44px;font-size:14px}
+}
