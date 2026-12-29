@@ -248,7 +248,7 @@ function renderHome(){
  <div class="calc-box"><h3 style="margin-top:0">Scheme Calculator</h3>
  <div class="field"><label>Monthly Amount (₹)</label><input id="schemeAmt" type="number" value="5000" min="500" step="500"></div>
  <div class="field" style="margin-top:12px"><label>Months</label><input id="schemeMonths" type="number" value="12" min="6" max="36"></div>
- <p class="out" style="margin:16px 0 0">Total saved: <b id="schemeTotal">${inr(60000)}</strong><br><span class="muted">At today's 22K rate, approx. <span id="schemeGrams">${r.k22? (60000/r.k22).toFixed(2):"—"}</span> g gold.</span></p></div>
+ <p class="out" style="margin:16px 0 0">Total saved: <b id="schemeTotal">${inr(60000)}</b><br><span class="muted">At today's 22K rate, approx. <span id="schemeGrams">${r.k22? (60000/r.k22).toFixed(2):"—"}</span> g gold.</span></p></div>
  </div></div></section>
 
  <section class="section" style="padding-top:10px"><div class="wrap"><div class="link-band">
