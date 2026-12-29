@@ -159,7 +159,7 @@ function waLink(phone,text){const p=String(phone||"").replace(/\D/g,"");const fu
 function customerLink(c){return location.origin+location.pathname+"#/c/"+c.token}
 function logo(){return `<img class="logo-mark" src="assets/logo-mark.png?v=20261230a" alt="Kanhaiya Jewellers logo">`}
 function toast(msg){let t=document.querySelector(".toast");if(!t){t=document.createElement("div");t.className="toast";document.body.appendChild(t)}t.textContent=msg;t.classList.add("show");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("show"),2600)}
-const ICONS={dashboard:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',billing:'<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6"/>',stock:'<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',customers:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',alerts:'<path d="M21 12a9 9 0 1 1-4-7.5L21 3l-1 4A9 9 0 0 1 21 12z"/><path d="M8 12h8M8 16h5"/>',girvi:'<path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20M12 21L8 9l2.5-6M12 21l4-12-2.5-6"/>',scheme:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',karigar:'<path d="M14 7a4 4 0 0 1 5.6-3.6L17 6l1 3 2.6-.6A4 4 0 0 1 17 14l-9.5 9.5a2.1 2.1 0 0 1-3-3L14 11z"/>',orders:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',reports:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',portfolio:'<rect x="3" y="4" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M3 17l5-4 4 3 4-4 5 5"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/>',shield:'<path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M9 12l2 2 4-4"/>',swap:'<path d="M4 7h13l-3-3M20 17H7l3 3"/>',check:'<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',bolt:'<path d="M13 2L4 14h6l-1 8 9-12h-6z"/>',cloud:'<path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z"/>',phone:'<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',utensils:'<path d="M7 2v8M4 2v4a3 3 0 0 0 6 0V2M7 10v12"/><path d="M17 2c-2 0-3 3-3 6 0 2.5 1.2 4 3 4v10M17 2v20"/>',ledger:'<path d="M5 3h14a1 1 0 0 1 1 1v17l-3-2-3 2-3-2-3 2-3-2V4a1 1 0 0 1 1-1z"/><path d="M8.5 8h7M8.5 12h7"/>',users:'<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5 7-5s7 1.5 7 5M16 5a3.5 3.5 0 0 1 0 7M18 15c2 .7 4 2.2 4 5"/>'};
+const ICONS={dashboard:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',billing:'<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6"/>',stock:'<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',customers:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',alerts:'<path d="M21 12a9 9 0 1 1-4-7.5L21 3l-1 4A9 9 0 0 1 21 12z"/><path d="M8 12h8M8 16h5"/>',girvi:'<path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20M12 21L8 9l2.5-6M12 21l4-12-2.5-6"/>',scheme:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',karigar:'<path d="M14 7a4 4 0 0 1 5.6-3.6L17 6l1 3 2.6-.6A4 4 0 0 1 17 14l-9.5 9.5a2.1 2.1 0 0 1-3-3L14 11z"/>',orders:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',reports:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',portfolio:'<rect x="3" y="4" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M3 17l5-4 4 3 4-4 5 5"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/>',shield:'<path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M9 12l2 2 4-4"/>',swap:'<path d="M4 7h13l-3-3M20 17H7l3 3"/>',check:'<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',bolt:'<path d="M13 2L4 14h6l-1 8 9-12h-6z"/>',cloud:'<path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z"/>',phone:'<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',utensils:'<path d="M7 2v8M4 2v4a3 3 0 0 0 6 0V2M7 10v12"/><path d="M17 2c-2 0-3 3-3 6 0 2.5 1.2 4 3 4v10M17 2v20"/>',ledger:'<path d="M5 3h14a1 1 0 0 1 1 1v17l-3-2-3 2-3-2-3 2-3-2V4a1 1 0 0 1 1-1z"/><path d="M8.5 8h7M8.5 12h7"/>',mail:'<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>',lock:'<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',users:'<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5 7-5s7 1.5 7 5M16 5a3.5 3.5 0 0 1 0 7M18 15c2 .7 4 2.2 4 5"/>'};
 function waIcon(){return `<svg class="wa-ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.5 14.4c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.48-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.14-.13.3-.35.45-.52.15-.18.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.8.37-.27.3-1.04 1.02-1.04 2.5 0 1.47 1.07 2.9 1.22 3.1.15.2 2.11 3.22 5.1 4.51.71.31 1.27.49 1.7.63.72.23 1.37.2 1.88.12.58-.09 1.76-.72 2.01-1.42.25-.7.25-1.29.17-1.42-.07-.13-.27-.2-.57-.35M12.05 21.79h-.01a9.87 9.87 0 0 1-5.03-1.38l-.36-.21-3.74.98 1-3.65-.24-.37a9.86 9.86 0 1 1 8.38 4.63m0-21.79C5.5.23.16 5.57.16 12.12c0 2.1.55 4.14 1.59 5.95L.06 24l6.08-1.6a11.9 11.9 0 0 0 5.9 1.51h.01c6.55 0 11.89-5.34 11.89-11.89C23.94 5.57 18.6.23 12.05.23"/></svg>`}
 function icon(n){return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]||ICONS.check}</svg>`}
 function initMotion(){
@@ -349,6 +349,7 @@ async function renderCustomerLive(tokenValue){
 }
 
 function eyeBtn(){return `<button type="button" class="eye-btn" aria-label="Show password" title="Show password"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></button>`}
+function loginHead(title,sub){return `${brandBlock()}<div class="login-orn"><span></span><i></i><span></span></div><h1>${title}</h1><p class="login-sub">${sub}</p>`}
 function bindEyes(scope){(scope||document).querySelectorAll('.eye-btn').forEach(b=>b.onclick=()=>{const i=b.parentElement.querySelector('input');const show=i.type==='password';i.type=show?'text':'password';b.setAttribute('aria-label',show?'Hide password':'Show password');b.classList.toggle('on',show);i.focus()})}
 // ---- Password recovery (Supabase email link) ----
 // The reset email returns to the site root with the tokens in the hash:
@@ -373,20 +374,18 @@ function captureRecovery(){
 }
 function renderRecovery(){
  if(recoveryError||!recoveryTokens){
-  $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="forgotForm">${brandBlock()}<h1>Reset link expired</h1>
-  <p class="muted">${esc(recoveryError||"This reset link is invalid or has expired.")}</p>
+  $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="forgotForm">${loginHead("Reset link expired",esc(recoveryError||"This reset link is invalid or has expired."))}
   ${notice?`<div class="notice ${noticeKind}">${esc(notice)}</div>`:""}
-  <div class="field"><label>Email</label><input name="email" type="email" required autocomplete="email" placeholder="Shop email"></div>
-  <div class="actions"><button class="btn gold">Send New Reset Link</button><a class="btn" href="#/admin" id="backLogin">← Back to Login</a></div></form></main>`;
+  <div class="field"><label>Email</label><div class="input-wrap"><span class="input-ic">${icon("mail")}</span><input name="email" type="email" required autocomplete="email" placeholder="Enter shop email"></div></div>
+  <div class="actions"><button class="btn gold login-btn">Send New Reset Link</button></div><a class="login-back" href="#/admin" id="backLogin">← Back to Login</a><div class="hidden"></div></form></main>`;
   bindForgotForm();return;
  }
- $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="recoveryForm">${brandBlock()}<h1>Set new password</h1>
- <p class="muted">Choose a new password for the shop admin login. You will be logged in straight after saving.</p>
+ $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="recoveryForm">${loginHead("Set new password","Choose a new password for the shop admin login. You will be logged in straight after saving.")}
  ${notice?`<div class="notice ${noticeKind}">${esc(notice)}</div>`:""}
- <div class="field"><label>New Password</label><div class="pass-wrap"><input name="pass" type="password" required minlength="6" autocomplete="new-password">${eyeBtn()}</div></div>
- <div class="field"><label>Confirm New Password</label><div class="pass-wrap"><input name="pass2" type="password" required minlength="6" autocomplete="new-password">${eyeBtn()}</div></div>
+ <div class="field"><label>New Password</label><div class="input-wrap pass-wrap"><span class="input-ic">${icon("lock")}</span><input name="pass" type="password" required minlength="6" autocomplete="new-password" placeholder="New password">${eyeBtn()}</div></div>
+ <div class="field"><label>Confirm New Password</label><div class="input-wrap pass-wrap"><span class="input-ic">${icon("lock")}</span><input name="pass2" type="password" required minlength="6" autocomplete="new-password" placeholder="Confirm password">${eyeBtn()}</div></div>
  <p class="muted" style="font-size:13px">At least 6 characters. Keep it private — anyone with this password can open billing and khata.</p>
- <div class="actions"><button class="btn gold">Save Password &amp; Login</button><a class="btn" href="#/admin" id="cancelRecovery">← Back to Login</a></div></form></main>`;
+ <div class="actions"><button class="btn gold login-btn">Save Password &amp; Login</button></div><a class="login-back" href="#/admin" id="cancelRecovery">← Back to Login</a><div class="hidden"></div></form></main>`;
  bindEyes($("#recoveryForm"));$("#cancelRecovery").onclick=()=>{recoveryTokens=null;notice="";noticeKind="error";renderAdmin()};
  $("#recoveryForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
   const pass=String(f.get("pass")||""),pass2=String(f.get("pass2")||"");
@@ -420,11 +419,10 @@ function bindForgotForm(){
  };
 }
 function renderForgot(prefill){
- $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="forgotForm">${brandBlock()}<h1>Forgot password</h1>
- <p class="muted">Enter the shop login email. We will send a link to set a new password.</p>
+ $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="forgotForm">${loginHead("Forgot password","Enter the shop login email. We will send a link to set a new password.")}
  ${notice?`<div class="notice ${noticeKind}">${esc(notice)}</div>`:""}
- <div class="field"><label>Email</label><input name="email" type="email" required autocomplete="email" value="${esc(prefill||"")}" placeholder="Shop email"></div>
- <div class="actions"><button class="btn gold">Send Reset Link</button><a class="btn" href="#/admin" id="backLogin">← Back to Login</a></div></form></main>`;
+ <div class="field"><label>Email</label><div class="input-wrap"><span class="input-ic">${icon("mail")}</span><input name="email" type="email" required autocomplete="email" value="${esc(prefill||"")}" placeholder="Enter shop email"></div></div>
+ <div class="actions"><button class="btn gold login-btn">Send Reset Link</button></div><a class="login-back" href="#/admin" id="backLogin">← Back to Login</a><div class="hidden"></div></form></main>`;
  bindForgotForm();
 }
 const TABS=[["dashboard","Dashboard"],["billing","Billing"],["stock","Stock & Tags"],["customers","Customers / Khata"],["alerts","Alerts & WhatsApp"],["girvi","Girvi"],["scheme","Gold Scheme"],["karigar","Karigar"],["orders","Orders / Repair"],["reports","Reports"],["portfolio","Portfolio Manager"],["settings","Settings"]];
@@ -439,13 +437,14 @@ function renderAdmin(){
   return;
  }
  if(!session){
-  $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="loginForm">${brandBlock()}<h1>Welcome back</h1>
-  <p class="muted">Login to manage billing, stock, khata, girvi and your public store portfolio.</p>
+  $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="loginForm">${loginHead("Welcome back","Login to manage billing, stock, khata, girvi and your public store portfolio.")}
   ${notice?`<div class="notice ${noticeKind}">${esc(notice)}</div>`:""}
-  <div class="field"><label>${LIVE?"Mobile / Email":"User ID"}</label><input name="user" required autocomplete="username" ${LIVE?'type="email"':""}></div>
-  <div class="field"><label>Password</label><div class="pass-wrap"><input name="pass" type="password" required autocomplete="current-password">${eyeBtn()}</div></div>
+  <div class="field"><label>${LIVE?"Mobile / Email":"User ID"}</label><div class="input-wrap"><span class="input-ic">${icon("mail")}</span><input name="user" required autocomplete="username" placeholder="${LIVE?"Enter shop email":"Enter user ID"}" ${LIVE?'type="email"':""}></div></div>
+  <div class="field"><label>Password</label><div class="input-wrap pass-wrap"><span class="input-ic">${icon("lock")}</span><input name="pass" type="password" required autocomplete="current-password" placeholder="Enter password">${eyeBtn()}</div></div>
   ${LIVE?`<div class="forgot-row"><a href="#/admin" id="forgotLink">Forgot password?</a></div>`:""}
-  <div class="actions"><button class="btn gold">Login to Admin Panel</button><a class="btn" href="#/">← Back to Store Website</a></div></form></main>`;
+  <div class="actions"><button class="btn gold login-btn">Login to Admin Panel</button></div>
+  <a class="login-back" href="#/">← Back to Store Website</a>
+  <p class="login-secure">${icon("shield")} Secure shop login · Only owner &amp; staff</p></form></main>`;
   bindEyes($("#loginForm"));const fl=$("#forgotLink");if(fl)fl.onclick=e=>{e.preventDefault();notice="";noticeKind="error";
    renderForgot(String(($("#loginForm [name=user]")||{}).value||"").trim())};
   $("#loginForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
