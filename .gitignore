@@ -1,0 +1,24 @@
+# Secrets / credentials — never commit
+.env
+.env.*
+*.env
+*secret*
+*credentials*
+*.pem
+*.key
+id_rsa*
+# Backups / exports (client data)
+backups/
+backup/
+*.json.gz
+*-backup*.json
+*backup*.xlsx
+exports/
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+# Dependencies / build
+node_modules/
+dist/
