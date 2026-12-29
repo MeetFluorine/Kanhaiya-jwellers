@@ -90,6 +90,36 @@
       try { await req("/auth/v1/logout", { method: "POST" }); } catch (e) { /* local clear still applies */ }
       setSession(null);
     },
+    // Send password-reset email. redirectTo must be allow-listed in
+    // Supabase Auth URL settings; the email link returns to it with
+    // #access_token=...&type=recovery in the hash fragment.
+    requestPasswordReset(email, redirectTo) {
+      const q = redirectTo ? "?redirect_to=" + encodeURIComponent(redirectTo) : "";
+      return req("/auth/v1/recover" + q, {
+        method: "POST",
+        headers: { apikey: SB.anonKey, Authorization: "Bearer " + SB.anonKey },
+        body: JSON.stringify({ email })
+      });
+    },
+    // Set a new password using the recovery access token from the email link.
+    updatePassword(accessToken, password) {
+      return req("/auth/v1/user", {
+        method: "PUT",
+        headers: { apikey: SB.anonKey, Authorization: "Bearer " + accessToken },
+        body: JSON.stringify({ password })
+      });
+    },
+    // Adopt the recovery tokens as the live session after a password update,
+    // so the owner lands straight in the admin panel.
+    adoptSession(tokens) {
+      setSession({
+        access_token: tokens.access_token,
+        refresh_token: tokens.refresh_token || null,
+        expires_at: tokens.expires_at || null,
+        user: tokens.user || null
+      });
+      return session();
+    },
     async refreshIfNeeded() {
       const s = session();
       if (!s || !s.refresh_token) return null;

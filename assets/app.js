@@ -58,7 +58,8 @@ if(LIVE){db=emptyDb();try{db.offlineQueue=JSON.parse(localStorage.getItem("kj_of
 else{try{db=JSON.parse(localStorage.getItem("kj_db_v1"))||structuredClone(seed)}catch(e){db=structuredClone(seed)}}
 let session=LIVE?null:JSON.parse(sessionStorage.getItem("kj_session")||"null");
 let adminLoaded=false, adminLoading=false;
-let adminTab="dashboard", notice="";
+let adminTab="dashboard", notice="", noticeKind="error";
+let recoveryTokens=null, recoveryError="";
 function save(){if(LIVE){localStorage.setItem("kj_offline_queue",JSON.stringify(db.offlineQueue));return}localStorage.setItem("kj_db_v1",JSON.stringify(db))}
 function audit(action,entity,id,detail){if(LIVE){window.KJ_API.audit(action,entity,id,detail);return}db.audit.unshift({at:new Date().toISOString(),by:session?session.name:"public",action,entity,id,detail:detail||""});db.audit=db.audit.slice(0,300);save()}
 function customerBalance(cid){
@@ -346,6 +347,86 @@ async function renderCustomerLive(tokenValue){
   (data.girvi||[]).map(g=>({item:g.item_description,loan:g.loan_amount,due:g.due_date,status:g.status})),
   (data.schemes||[]).map(g=>({monthly:g.monthly_amount,paidMonths:g.months_paid,totalMonths:g.months_total,nextDue:g.next_due_date,status:g.status})));
 }
+
+function eyeBtn(){return `<button type="button" class="eye-btn" aria-label="Show password" title="Show password"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></button>`}
+function bindEyes(scope){(scope||document).querySelectorAll('.eye-btn').forEach(b=>b.onclick=()=>{const i=b.parentElement.querySelector('input');const show=i.type==='password';i.type=show?'text':'password';b.setAttribute('aria-label',show?'Hide password':'Show password');b.classList.toggle('on',show);i.focus()})}
+// ---- Password recovery (Supabase email link) ----
+// The reset email returns to the site root with the tokens in the hash:
+// #access_token=...&refresh_token=...&expires_in=3600&type=recovery
+// An expired/used link returns #error=...&error_description=... instead.
+// Tokens are kept in memory only and scrubbed from the URL immediately.
+function captureRecovery(){
+ if(!LIVE)return false;
+ const raw=location.hash.startsWith("#")?location.hash.slice(1):"";
+ if(!raw||raw.startsWith("/"))return false;
+ const p=new URLSearchParams(raw);
+ if(p.get("type")==="recovery"&&p.get("access_token")){
+  recoveryTokens={access_token:p.get("access_token"),refresh_token:p.get("refresh_token")||"",
+   expires_at:p.get("expires_in")?Math.floor(Date.now()/1000)+Number(p.get("expires_in")):null};
+  recoveryError="";
+ }else if(p.get("error")||p.get("error_code")){
+  recoveryTokens=null;
+  recoveryError=(p.get("error_description")||"This reset link is invalid or has expired.").replace(/\+/g," ");
+ }else return false;
+ history.replaceState(null,"",location.pathname+location.search+"#/admin");
+ return true;
+}
+function renderRecovery(){
+ if(recoveryError||!recoveryTokens){
+  $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="forgotForm">${brandBlock()}<h1>Reset link expired</h1>
+  <p class="muted">${esc(recoveryError||"This reset link is invalid or has expired.")}</p>
+  ${notice?`<div class="notice ${noticeKind}">${esc(notice)}</div>`:""}
+  <div class="field"><label>Email</label><input name="email" type="email" required autocomplete="email" placeholder="Shop email"></div>
+  <div class="actions"><button class="btn gold">Send New Reset Link</button><a class="btn" href="#/admin" id="backLogin">← Back to Login</a></div></form></main>`;
+  bindForgotForm();return;
+ }
+ $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="recoveryForm">${brandBlock()}<h1>Set new password</h1>
+ <p class="muted">Choose a new password for the shop admin login. You will be logged in straight after saving.</p>
+ ${notice?`<div class="notice ${noticeKind}">${esc(notice)}</div>`:""}
+ <div class="field"><label>New Password</label><div class="pass-wrap"><input name="pass" type="password" required minlength="6" autocomplete="new-password">${eyeBtn()}</div></div>
+ <div class="field"><label>Confirm New Password</label><div class="pass-wrap"><input name="pass2" type="password" required minlength="6" autocomplete="new-password">${eyeBtn()}</div></div>
+ <p class="muted" style="font-size:13px">At least 6 characters. Keep it private — anyone with this password can open billing and khata.</p>
+ <div class="actions"><button class="btn gold">Save Password &amp; Login</button><a class="btn" href="#/admin" id="cancelRecovery">← Back to Login</a></div></form></main>`;
+ bindEyes($("#recoveryForm"));$("#cancelRecovery").onclick=()=>{recoveryTokens=null;notice="";noticeKind="error";renderAdmin()};
+ $("#recoveryForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
+  const pass=String(f.get("pass")||""),pass2=String(f.get("pass2")||"");
+  if(pass.length<6){notice="Password must be at least 6 characters.";noticeKind="error";renderRecovery();return}
+  if(pass!==pass2){notice="Both passwords do not match. Please type again.";noticeKind="error";renderRecovery();return}
+  const btn=e.target.querySelector("button");btn.disabled=true;btn.textContent="Saving…";
+  try{
+   const user=await window.KJ_API.updatePassword(recoveryTokens.access_token,pass);
+   window.KJ_API.adoptSession({...recoveryTokens,user:user&&user.id?{id:user.id,email:user.email}:null});
+   recoveryTokens=null;
+   const prof=await window.KJ_API.myProfile();
+   if(!prof){await window.KJ_API.signOut();notice="Password updated. Please login with your new password.";noticeKind="success";renderAdmin();return}
+   session={name:prof.full_name,role:prof.role};notice="Password updated successfully.";noticeKind="success";
+   await loadAdminData();audit("login","admin",session.role);renderAdmin();
+  }catch(err){
+   notice=(err.message||"Password could not be updated.")+" Request a new reset link from the login page if this link has expired.";
+   noticeKind="error";renderRecovery();
+  }};
+}
+function bindForgotForm(){
+ const back=$("#backLogin");if(back)back.onclick=()=>{recoveryError="";notice="";noticeKind="error";renderAdmin()};
+ $("#forgotForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
+  const email=String(f.get("email")||"").trim();
+  const btn=e.target.querySelector("button");btn.disabled=true;btn.textContent="Sending…";
+  try{
+   await window.KJ_API.requestPasswordReset(email,location.origin+location.pathname);
+   notice="Reset link sent. Please check the inbox of "+email+" and open the link to set a new password.";
+   noticeKind="success";
+  }catch(err){notice=err.message||"Reset link could not be sent. Please try again.";noticeKind="error"}
+  if(recoveryError)renderRecovery();else renderForgot(email);
+ };
+}
+function renderForgot(prefill){
+ $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="forgotForm">${brandBlock()}<h1>Forgot password</h1>
+ <p class="muted">Enter the shop login email. We will send a link to set a new password.</p>
+ ${notice?`<div class="notice ${noticeKind}">${esc(notice)}</div>`:""}
+ <div class="field"><label>Email</label><input name="email" type="email" required autocomplete="email" value="${esc(prefill||"")}" placeholder="Shop email"></div>
+ <div class="actions"><button class="btn gold">Send Reset Link</button><a class="btn" href="#/admin" id="backLogin">← Back to Login</a></div></form></main>`;
+ bindForgotForm();
+}
 const TABS=[["dashboard","Dashboard"],["billing","Billing"],["stock","Stock & Tags"],["customers","Customers / Khata"],["alerts","Alerts & WhatsApp"],["girvi","Girvi"],["scheme","Gold Scheme"],["karigar","Karigar"],["orders","Orders / Repair"],["reports","Reports"],["portfolio","Portfolio Manager"],["settings","Settings"]];
 function renderAdmin(){
  if(LIVE&&!session&&window.KJ_API.session()&&!adminLoading){
@@ -353,23 +434,26 @@ function renderAdmin(){
   (async()=>{try{await window.KJ_API.refreshIfNeeded();const prof=await window.KJ_API.myProfile();
    if(!prof)throw new Error("This login has no shop profile. Ask the owner to add your role.");
    session={name:prof.full_name,role:prof.role};await loadAdminData()}
-   catch(e){await window.KJ_API.signOut();notice=e.message}
+   catch(e){await window.KJ_API.signOut();notice=e.message;noticeKind="error"}
    adminLoading=false;renderAdmin()})();
   return;
  }
  if(!session){
   $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="loginForm">${brandBlock()}<h1>Welcome back</h1>
   <p class="muted">Login to manage billing, stock, khata, girvi and your public store portfolio.</p>
-  ${notice?`<div class="notice error">${esc(notice)}</div>`:""}
+  ${notice?`<div class="notice ${noticeKind}">${esc(notice)}</div>`:""}
   <div class="field"><label>${LIVE?"Mobile / Email":"User ID"}</label><input name="user" required autocomplete="username" ${LIVE?'type="email"':""}></div>
-  <div class="field"><label>Password</label><input name="pass" type="password" required autocomplete="current-password"></div>
+  <div class="field"><label>Password</label><div class="pass-wrap"><input name="pass" type="password" required autocomplete="current-password">${eyeBtn()}</div></div>
+  ${LIVE?`<div class="forgot-row"><a href="#/admin" id="forgotLink">Forgot password?</a></div>`:""}
   <div class="actions"><button class="btn gold">Login to Admin Panel</button><a class="btn" href="#/">← Back to Store Website</a></div></form></main>`;
+  bindEyes($("#loginForm"));const fl=$("#forgotLink");if(fl)fl.onclick=e=>{e.preventDefault();notice="";noticeKind="error";
+   renderForgot(String(($("#loginForm [name=user]")||{}).value||"").trim())};
   $("#loginForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
    if(LIVE){try{await window.KJ_API.signIn(String(f.get("user")).trim(),f.get("pass"));
      const prof=await window.KJ_API.myProfile();
      if(!prof){await window.KJ_API.signOut();throw new Error("This login has no shop profile. Ask the owner to add your role.")}
      session={name:prof.full_name,role:prof.role};notice="";await loadAdminData();audit("login","admin",session.role);renderAdmin()}
-    catch(err){notice=err.message||"Login failed.";renderAdmin()}return}
+    catch(err){notice=err.message||"Login failed.";noticeKind="error";renderAdmin()}return}
    if(f.get("pass")!=="demo123"||!["owner","staff"].includes(f.get("user"))){notice="Wrong user ID or password.";renderAdmin();return}
    session={name:f.get("user")==="owner"?SHOP.owner:"Shop Staff",role:f.get("user")};sessionStorage.setItem("kj_session",JSON.stringify(session));notice="";audit("login","admin",session.role);renderAdmin()};
   return;
@@ -386,7 +470,7 @@ function renderAdmin(){
  <main class="main">${notice?`<div class="notice ${notice.startsWith("Error")?"error":"success"}">${esc(notice)}</div>`:""}<div id="adminView"></div></main></div>`;
  $$("[data-tab]").forEach(b=>b.onclick=()=>{adminTab=b.dataset.tab;notice="";renderAdmin()});
  const mt=document.querySelector(".mobile-tabs");if(mt&&window.innerWidth<=860){const act=mt.querySelector("button.active");if(act)mt.scrollLeft=Math.max(0,act.offsetLeft-(mt.clientWidth-act.clientWidth)/2)}
- const doLogout=async()=>{if(LIVE)await window.KJ_API.signOut();session=null;adminLoaded=false;sessionStorage.removeItem("kj_session");renderAdmin()};
+ const doLogout=async()=>{if(LIVE)await window.KJ_API.signOut();session=null;adminLoaded=false;notice="";noticeKind="error";sessionStorage.removeItem("kj_session");renderAdmin()};
  $("#logout").onclick=doLogout;const lm=$("#logoutM");if(lm)lm.onclick=doLogout;
  views[adminTab]();enhanceTables($("#adminView"));
 }
@@ -845,9 +929,11 @@ function viewSettings(){
   db.rates=rates;audit("update","rates",today());notice="Rates updated on showroom and ticker.";save();renderAdmin()};
 }
 function route(){
- notice="";
+ notice="";noticeKind="error";
+ if(captureRecovery()){renderRecovery();window.scrollTo(0,0);return}
  const h=location.hash||"#/";
  if(h.startsWith("#/c/"))renderCustomer(decodeURIComponent(h.slice(4)));
+ else if(h.startsWith("#/admin")&&(recoveryTokens||recoveryError))renderRecovery();
  else if(h.startsWith("#/admin"))renderAdmin();
  else renderHome();
  enhanceTables();
