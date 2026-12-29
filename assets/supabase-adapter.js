@@ -29,7 +29,12 @@
     }, extra || {});
   }
   async function req(path, opts) {
-    const res = await fetch(SB.url + path, Object.assign({ headers: headers(opts && opts.headers) }, opts || {}));
+    opts = opts || {};
+    // Merge headers LAST so callers' extra headers can never wipe out the
+    // apikey/Authorization defaults (that caused "No API key found in
+    // request" on login: opts.headers replaced the computed headers).
+    const init = Object.assign({}, opts, { headers: headers(opts.headers) });
+    const res = await fetch(SB.url + path, init);
     const text = await res.text();
     let body = null;
     try { body = text ? JSON.parse(text) : null; } catch (e) { body = text; }
@@ -70,7 +75,7 @@
     async signIn(email, password) {
       const body = await req("/auth/v1/token?grant_type=password", {
         method: "POST",
-        headers: { Authorization: "Bearer " + SB.anonKey },
+        headers: { apikey: SB.anonKey, Authorization: "Bearer " + SB.anonKey },
         body: JSON.stringify({ email, password })
       });
       setSession({
@@ -91,7 +96,7 @@
       if (s.expires_at && s.expires_at * 1000 > Date.now() + 60000) return s;
       const body = await req("/auth/v1/token?grant_type=refresh_token", {
         method: "POST",
-        headers: { Authorization: "Bearer " + SB.anonKey },
+        headers: { apikey: SB.anonKey, Authorization: "Bearer " + SB.anonKey },
         body: JSON.stringify({ refresh_token: s.refresh_token })
       });
       setSession({
@@ -131,7 +136,7 @@
     customerAccount(token) {
       return req("/functions/v1/customer-account", {
         method: "POST",
-        headers: { Authorization: "Bearer " + SB.anonKey },
+        headers: { apikey: SB.anonKey, Authorization: "Bearer " + SB.anonKey },
         body: JSON.stringify({ token })
       });
     },
