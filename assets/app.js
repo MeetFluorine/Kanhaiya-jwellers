@@ -405,13 +405,21 @@ function renderRecovery(){
    noticeKind="error";renderRecovery();
   }};
 }
+async function sendPasswordReset(email){
+ if(window.KJ_API&&typeof window.KJ_API.requestPasswordReset==="function")return window.KJ_API.requestPasswordReset(email,location.origin+location.pathname);
+ // Fallback if an older cached adapter is loaded: call Supabase Auth directly.
+ const sb=(window.KJ_CONFIG||{}).supabase||{};
+ const res=await fetch(sb.url+"/auth/v1/recover?redirect_to="+encodeURIComponent(location.origin+location.pathname),{method:"POST",headers:{apikey:sb.anonKey,Authorization:"Bearer "+sb.anonKey,"Content-Type":"application/json"},body:JSON.stringify({email})});
+ if(!res.ok){let m="Reset link could not be sent. Please try again.";try{const b=await res.json();m=b.msg||b.message||b.error_description||m}catch(e){}throw new Error(m)}
+ return true;
+}
 function bindForgotForm(){
  const back=$("#backLogin");if(back)back.onclick=()=>{recoveryError="";notice="";noticeKind="error";renderAdmin()};
  $("#forgotForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
   const email=String(f.get("email")||"").trim();
   const btn=e.target.querySelector("button");btn.disabled=true;btn.textContent="Sending…";
   try{
-   await window.KJ_API.requestPasswordReset(email,location.origin+location.pathname);
+   await sendPasswordReset(email);
    notice="Reset link sent. Please check the inbox of "+email+" and open the link to set a new password.";
    noticeKind="success";
   }catch(err){notice=err.message||"Reset link could not be sent. Please try again.";noticeKind="error"}
