@@ -32,6 +32,16 @@ window.KJ_CONFIG = {
     thumbMaxDimension: 400,
     polling: false           // never poll; refresh only on user action
   },
+  // Auto gold/silver rate: official IBJA India rate via our own Cloudflare
+  // Pages Function (/api/rates, edge-cached 30 min). Browser caches 60 min
+  // in localStorage, fetches only on page load — never polls, never touches
+  // Supabase. Owner saving a manual rate in admin overrides for that day.
+  rates: {
+    auto: true,
+    endpoint: "/api/rates",
+    refreshMinutes: 60,
+    sourceLabel: "IBJA (ibjarates.com)"
+  },
   // Production: live Supabase. Demo data only with explicit ?demo=1 in URL.
   demoMode: false
 };

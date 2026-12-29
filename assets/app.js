@@ -69,8 +69,45 @@ function customerBalance(cid){
 }
 // ---- Live data loading: capped 50-row scoped queries only, on user action ----
 const num=v=>Number(v||0);
+// ---- Auto IBJA rate (official India rate) ----
+// Priority: owner manual rate saved TODAY > IBJA auto rate > owner old rate
+// > last cached IBJA rate. Fetch only on page load, localStorage 60 min.
+let ownerRates=null, autoRates=null;
+const istToday=()=>new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Kolkata"});
+function rateLabel(r){return r&&r.source?r.source+" · "+r.updated:""}
+function applyEffectiveRates(){
+ const ownerToday=ownerRates&&ownerRates.k22>0&&ownerRates.updated===istToday();
+ const eff=ownerToday?{...ownerRates,source:"Shop rate"}
+  :autoRates?{...autoRates.rates,updated:autoRates.label,source:autoRates.source}
+  :ownerRates&&ownerRates.k22>0?{...ownerRates,source:"Shop rate"}:null;
+ if(eff)db.rates=eff;
+ return eff;
+}
+async function loadAutoRates(force){
+ if(DEMO||!CFG.rates||!CFG.rates.auto)return null;
+ const ttl=(CFG.rates.refreshMinutes||60)*60000;
+ try{
+  const cached=JSON.parse(localStorage.getItem("kj_ibja_rates")||"null");
+  if(cached&&cached.rates&&Date.now()-cached.fetchedAtMs<ttl&&!force){autoRates=cached;return cached}
+ }catch(e){}
+ try{
+  const res=await fetch(CFG.rates.endpoint,{headers:{Accept:"application/json"}});
+  if(!res.ok)throw new Error("rate fetch "+res.status);
+  const j=await res.json();
+  if(!j.ok||!j.rates||!(j.rates.k22>0))throw new Error("bad rate payload");
+  const when=new Date(j.fetchedAt);
+  const label=when.toLocaleDateString("en-IN",{day:"numeric",month:"short",timeZone:"Asia/Kolkata"})+" "+j.session+" rate";
+  autoRates={rates:j.rates,source:j.source||CFG.rates.sourceLabel,session:j.session,label,fetchedAtMs:Date.now()};
+  try{localStorage.setItem("kj_ibja_rates",JSON.stringify(autoRates))}catch(e){}
+  return autoRates;
+ }catch(e){
+  try{const cached=JSON.parse(localStorage.getItem("kj_ibja_rates")||"null");if(cached&&cached.rates){autoRates=cached;return cached}}catch(_){}
+  return null;
+ }
+}
 async function loadAdminData(){
  const api=window.KJ_API, L=LIM.pageSize;
+ loadAutoRates().then(()=>{if(applyEffectiveRates()&&location.hash.startsWith('#/admin'))renderAdmin()});
  const [customers,stock,invoices,payments,girvi,schemes,karigar,orders,khata,totals,auditRows,settings]=await Promise.all([
   api.list("customers",{select:"id,name,phone,address,public_token,deleted_at",order:"created_at.desc",limit:L}),
   api.list("stock_items",{select:"id,sku,name,category,purity,huid,hsn,weight_grams,qty,rate,gst_percent,photo_thumb_url,deleted_at",order:"created_at.desc",limit:L}),
@@ -101,7 +138,7 @@ async function loadAdminData(){
  db.totals=totals&&totals[0]?{count:num(totals[0].invoice_count),sales:num(totals[0].total_sales),gst:num(totals[0].gst_collected)}:null;
  db.audit=auditRows.map(a=>({at:a.created_at,by:"",action:a.action,entity:a.entity,id:a.entity_id||"",detail:(a.detail&&a.detail.note)||""}));
  const st=settings&&settings[0];
- if(st)db.rates={k24:num(st.rate_24k),k22:num(st.rate_22k),k18:num(st.rate_18k),silver:num(st.rate_silver),updated:st.rate_updated_at?String(st.rate_updated_at).slice(0,10):"—"};
+ if(st){ownerRates={k24:num(st.rate_24k),k22:num(st.rate_22k),k18:num(st.rate_18k),silver:num(st.rate_silver),updated:st.rate_updated_at?new Date(st.rate_updated_at).toLocaleDateString("en-CA",{timeZone:"Asia/Kolkata"}):"—"};applyEffectiveRates()}
  const seqs=invoices.map(i=>parseInt(String(i.invoice_no).replace(/\D/g,""),10)).filter(Boolean);
  db.invoiceSeq=seqs.length?Math.max.apply(null,seqs)+1:1001;
  adminLoaded=true;
@@ -146,7 +183,7 @@ function myAccountLink(cls){return `<a class="${cls}" target="_blank" rel="noope
 function topbar(){return `<header class="topbar"><div class="topbar-inner">${brandBlock()}
 <nav class="nav"><a href="#collections">Collections</a><a href="#rates">Today's Rate</a><a href="#scheme">Gold Scheme</a>${myAccountLink("")}<a href="#visit">Visit Us</a><a class="btn gold" href="#/admin">Admin Login</a></nav></div>
 <div class="ticker"><div class="ticker-track"><div class="ticker-set">${tickerItems()}</div><div class="ticker-set" aria-hidden="true">${tickerItems()}</div></div></div></header>`}
-function tickerItems(){const r=db.rates;return `<span>Gold 24K <b>${inr(r.k24)}/g</b></span><span>Gold 22K <b>${inr(r.k22)}/g</b></span><span>Gold 18K <b>${inr(r.k18)}/g</b></span><span>Silver <b>${inr(r.silver)}/g</b></span><span>Updated <b>${esc(r.updated)}</b></span><span>BIS Hallmarked · HUID</span><span>Old gold exchange</span><span>WhatsApp <b>${SHOP.whatsapp}</b></span>`}
+function tickerItems(){const r=db.rates;return `<span>Gold 24K <b>${inr(r.k24)}/g</b></span><span>Gold 22K <b>${inr(r.k22)}/g</b></span><span>Gold 18K <b>${inr(r.k18)}/g</b></span><span>Silver <b>${inr(r.silver)}/g</b></span><span>Updated <b>${esc(r.updated)}</b></span>${r.source?`<span>Source <b>${esc(r.source)}</b></span>`:""}<span>BIS Hallmarked · HUID</span><span>Old gold exchange</span><span>WhatsApp <b>${SHOP.whatsapp}</b></span>`}
 function footer(){return `<footer class="footer"><div class="footer-grid">
 <div><h3>${esc(SHOP.name)}</h3>
 <p>BIS hallmarked gold and silver jewellery, wedding and daily-use bartan, girvi and gold savings scheme with transparent billing at today's rate.</p></div>
@@ -184,7 +221,7 @@ function renderHome(){
  </div></div></section>
 
  <section class="section" id="rates" style="padding-top:10px"><div class="wrap">
- <div class="section-head" data-reveal><p class="eyebrow">Transparent pricing</p><h2>Today's gold &amp; silver rate</h2><p>Indicative rates, updated ${esc(r.updated)}. Collection prices below are calculated from this rate. Making charges and GST are shown clearly on the bill.</p></div>
+ <div class="section-head" data-reveal><p class="eyebrow">Transparent pricing</p><h2>Today's gold &amp; silver rate</h2><p>Indicative rates, updated ${esc(r.updated)}${r.source?" · Source: "+esc(r.source):""}. Rates are without GST and making charges. Collection prices below are calculated from this rate. Making charges and GST are shown clearly on the bill.</p></div>
  <div class="rate-grid">
   ${[["24K Gold",r.k24,0],["22K Gold",r.k22,1],["18K Gold",r.k18,0],["Silver",r.silver,0]].map(x=>`<div class="rate-card ${x[2]?"featured":""}"><div class="metal">${x[0]}${x[2]?' · Most billed':""}</div><div class="rate num">${x[1]?inr(x[1]):"Ask at shop"}</div><p>per gram</p></div>`).join("")}
  </div></div></section>
@@ -785,7 +822,9 @@ function viewPortfolio(){
 function viewSettings(){
  const owner=session.role==="owner";
  $("#adminView").innerHTML=head("Shop Settings","Shop details printed on bills, daily rate for billing + public site, and staff roles.","Settings")+`
- <form id="rateForm" class="card"><h3>Daily Gold / Silver Rates (₹ per gram)</h3><div class="form">
+ <form id="rateForm" class="card"><h3>Daily Gold / Silver Rates (₹ per gram)</h3>
+ <p class="muted">Auto rate is ON: official IBJA India rate (ibjarates.com, AM/PM) updates the showroom and billing automatically. If you save a manual rate here, your rate will run for today and auto IBJA will resume tomorrow. Current: <strong>${esc(rateLabel(db.rates)||"—")}</strong></p>
+ <div class="toolbar"><button type="button" class="btn" id="ibjaFill">Fill IBJA Rate Now</button></div><div class="form">
  <div class="field"><label>24K Gold</label><input name="k24" type="number" step="0.01" value="${db.rates.k24}"></div>
  <div class="field"><label>22K Gold</label><input name="k22" type="number" step="0.01" value="${db.rates.k22}"></div>
  <div class="field"><label>18K Gold</label><input name="k18" type="number" step="0.01" value="${db.rates.k18}"></div>
@@ -802,10 +841,15 @@ function viewSettings(){
  If any number crosses half the free limit (egress 2.5 GB), inform the developer before it grows.</p></div>
  <div class="card"><h3>Connection Status</h3><p>Mode: <strong>${LIVE?"Supabase connected (live)":"Demo / local mode"}</strong><br>Google Drive backup: <strong>${CFG.backup.googleDriveEnabled?"Connected":"Not connected — download backup from Reports"}</strong></p>
  </div></div>`;
+ const ibjaBtn=$("#ibjaFill");if(ibjaBtn)ibjaBtn.onclick=async()=>{ibjaBtn.disabled=true;ibjaBtn.textContent="Fetching IBJA rate…";
+  const r=await loadAutoRates(true);ibjaBtn.disabled=false;ibjaBtn.textContent="Fill IBJA Rate Now";
+  if(!r){toast("IBJA rate could not be fetched. Check internet and try again.");return}
+  const f=$("#rateForm");f.k24.value=r.rates.k24;f.k22.value=r.rates.k22;f.k18.value=r.rates.k18;f.silver.value=r.rates.silver;
+  toast("IBJA "+r.session+" rate filled. Press Save & Publish to make it today's shop rate.")};
  $("#rateForm").onsubmit=async e=>{e.preventDefault();if(!owner)return;const f=Object.fromEntries(new FormData(e.target));
   const rates={k24:Number(f.k24),k22:Number(f.k22),k18:Number(f.k18),silver:Number(f.silver),updated:today()};
   if(LIVE){try{await window.KJ_API.update("shop_settings",1,{rate_24k:rates.k24,rate_22k:rates.k22,rate_18k:rates.k18,rate_silver:rates.silver,rate_updated_at:new Date().toISOString(),updated_at:new Date().toISOString()});
-   db.rates=rates;audit("update","rates",today());notice="Rates updated on showroom and ticker.";renderAdmin()}catch(err){notice="Error: "+err.message;renderAdmin()}return}
+   ownerRates={...rates,updated:istToday()};applyEffectiveRates();audit("update","rates",today());notice="Your manual rate is live for today. Auto IBJA rate resumes tomorrow.";renderAdmin()}catch(err){notice="Error: "+err.message;renderAdmin()}return}
   db.rates=rates;audit("update","rates",today());notice="Rates updated on showroom and ticker.";save();renderAdmin()};
 }
 function route(){
@@ -820,9 +864,11 @@ function route(){
 window.addEventListener("hashchange",route);
 window.addEventListener("online",()=>{if(db.offlineQueue.length&&session){notice="Internet is back. Sync offline bills from Reports.";if(location.hash.startsWith("#/admin"))renderAdmin()}});
 save();route();
-if(LIVE){window.KJ_API.publicRates().then(r=>{if(!r)return;
- db.rates={k24:num(r.rate_24k),k22:num(r.rate_22k),k18:num(r.rate_18k),silver:num(r.rate_silver),
-  updated:r.rate_updated_at?String(r.rate_updated_at).slice(0,10):"—"};
+if(LIVE){Promise.allSettled([window.KJ_API.publicRates(),loadAutoRates()]).then(([pub])=>{
+ const r=pub.status==="fulfilled"?pub.value:null;
+ if(r)ownerRates={k24:num(r.rate_24k),k22:num(r.rate_22k),k18:num(r.rate_18k),silver:num(r.rate_silver),
+  updated:r.rate_updated_at?new Date(r.rate_updated_at).toLocaleDateString("en-CA",{timeZone:"Asia/Kolkata"}):"—"};
+ applyEffectiveRates();
  if(!location.hash.startsWith("#/admin")&&!location.hash.startsWith("#/c/"))renderHome();
-}).catch(()=>{/* rates stay blank until owner sets them; showroom still loads */})}
+})}
 })();
