@@ -548,7 +548,22 @@ async function renderCustomerLive(tokenValue,invoiceNo){
  try{
   if(invoiceNo){
    const data=await window.KJ_API.customerInvoice(tokenValue,invoiceNo);
-   if(!data||!data.invoice)throw new Error("Invoice not found");
+   if(!data||!data.invoice){
+    // Older deployed function ignores invoice_no and returns account data.
+    // Render the invoice from that same response (no extra request/egress)
+    // so WhatsApp links never dead-end; full tax fields return once the
+    // updated function is redeployed.
+    const inv=(data&&data.invoices||[]).find(x=>x.invoice_no===invoiceNo);
+    if(!inv)throw new Error("Invoice not found");
+    const items=(inv.items||[]).map(x=>({description:x.description,hsn:"7113",qty:num(x.qty),rate:num(x.rate),weight:"",purity:"",making:0,huid:"",gst:3,amount:num(x.amount)}));
+    const taxable=items.reduce((a,x)=>a+x.amount,0),total=num(inv.grand_total);
+    const gst=Math.max(0,total-taxable);
+    customerInvoicePage(data.customer,{no:inv.invoice_no,date:String(inv.created_at).slice(0,10),createdAt:inv.created_at,
+     customerName:data.customer.name,phone:data.customer.phone||"",address:data.customer.address||"",
+     items,taxable,cgst:gst/2,sgst:gst/2,round:0,total,paid:num(inv.amount_paid),paymentMode:"",
+     payments:(data.payments||[]).filter(x=>x.invoice_id===inv.id)},tokenValue);
+    return;
+   }
    const v=data.invoice;
    customerInvoicePage(data.customer,{
     no:v.invoice_no,date:String(v.created_at).slice(0,10),createdAt:v.created_at,
