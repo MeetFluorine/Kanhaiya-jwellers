@@ -688,3 +688,6 @@ html.js-reveal [data-reveal].revealed{opacity:1;transform:none;transition:opacit
 .kj-confirm-btns{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
 .kj-confirm-btns .btn{min-width:120px}
 @media(max-width:640px){.kj-confirm-card{padding:22px 18px 18px}.kj-confirm-btns .btn{flex:1}}
+
+.kj-wa-card{border-top-color:#1faa55}
+.kj-wa-card .btn.whatsapp{text-decoration:none;display:inline-flex;align-items:center;justify-content:center}

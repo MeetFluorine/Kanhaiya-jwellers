@@ -166,9 +166,36 @@ function waInvoiceText(i,c){
  (link?`\n\nView / download your tax invoice:\n${link}`:"")+
  `\n\n${SHOP.name}\n${SHOP.address}\nPhone / WhatsApp: ${SHOP.whatsapp}\n\nThank you.`;
 }
-function openWhatsAppInvoice(i,c,tab){
- const url=waLink(i.phone||(c&&c.phone),waInvoiceText(i,c));
- if(tab&&!tab.closed){tab.location.href=url}else window.open(url,"_blank");
+function showWhatsAppReady(i,url){
+ document.querySelector(".kj-wa-overlay")?.remove();
+ const ov=document.createElement("div");
+ ov.className="kj-confirm-overlay kj-wa-overlay no-print";
+ ov.innerHTML=`<div class="kj-confirm-card kj-wa-card" role="dialog" aria-modal="true" aria-labelledby="kjWaTitle">
+  <h3 id="kjWaTitle">Bill ${esc(i.no)} saved</h3>
+  <p>Tap below to send this bill to ${esc(i.customerName)} on WhatsApp. The message carries the private invoice link.</p>
+  <div class="kj-confirm-btns">
+   <button type="button" class="btn" data-wa-close>Close</button>
+   <a class="btn whatsapp" href="${esc(url)}" target="_blank" rel="noopener" data-wa-send>Send on WhatsApp</a>
+  </div></div>`;
+ document.body.appendChild(ov);
+ const close=()=>{ov.remove();document.removeEventListener("keydown",onKey)};
+ const onKey=e=>{if(e.key==="Escape")close()};
+ document.addEventListener("keydown",onKey);
+ ov.addEventListener("click",e=>{if(e.target===ov)close()});
+ ov.querySelector("[data-wa-close]").onclick=close;
+ ov.querySelector("[data-wa-send]").addEventListener("click",()=>setTimeout(close,300));
+ ov.querySelector("[data-wa-send]").focus();
+}
+function openWhatsAppInvoice(i,c){
+ const phone=String(i.phone||(c&&c.phone)||"").replace(/\D/g,"");
+ if(phone.length<10){toast("Customer mobile number is missing — bill saved, add the number and send from Recent Bills");return false}
+ const url=waLink(phone,waInvoiceText(i,c));
+ // Called after an async save, so the browser may block window.open.
+ // Never pre-open a blank tab (it strands if anything fails): try to
+ // open the real URL, and if blocked show a tap-to-send link instead.
+ const win=window.open(url,"_blank","noopener");
+ if(!win)showWhatsAppReady(i,url);
+ return true;
 }
 function invDateLabel(i){
  const raw=i.createdAt||i.date||today();
@@ -909,7 +936,7 @@ function viewBilling(){
  const catLabel=r=>({gold:"Gold Jewellery",silver:"Silver",bartan:"Bartan",other:"Other"})[r.category]||r.category;
  const lineMeta=r=>isMetal(r)?`${r.qty||0} × ${r.weight||0}g · ${esc(r.purity||"")} · ${catLabel(r)}${Number(r.making)?` · making ${inr(r.making)}`:""}`:`${r.qty||0} × ${inr(r.rate)} · ${catLabel(r)}${Number(r.making)?` · making ${inr(r.making)}`:""}`;
  $("#adminView").innerHTML=head("New Jewellery Bill","Customer, product and payment in one clean flow — GST calculates automatically at today's live rate.","New Bill")+`
- <form id="billForm"><div class="billing-grid"><div class="bill-main">
+ <form id="billForm" novalidate><div class="billing-grid"><div class="bill-main">
  <section class="card bill-section"><div class="bill-sec-head"><span class="bill-step">1</span><div><h3>Customer details</h3><p>Select an existing customer, or enter name and mobile.</p></div></div>
  <div class="form bill-form">
  <div class="field span2"><label>Existing Customer</label><select id="billCustomer"><option value="">New / walk-in customer</option>${cust.map(c=>`<option value="${c.id}">${esc(c.name)} — ${esc(c.phone||"")}</option>`).join("")}</select></div>
@@ -1139,9 +1166,11 @@ function viewBilling(){
   const c=calc(),paid=paidNow(),errs=billErrors(c,paid);
   if(errs.length){summary();toast("Fix the mistake check first: "+errs[0]);return}
   if(!$("#billPhone").value.trim()){toast("Enter customer mobile number for WhatsApp");return}
-  // Save first so the private invoice link works, then open WhatsApp with it.
-  const tab=window.open("about:blank","_blank");
-  pendingWhatsApp={tab,invoiceNo:"KJ-"+db.invoiceSeq};
+  // Save first so the private invoice link works, then open WhatsApp.
+  // No pre-opened blank tab: if saving fails there is nothing stranded,
+  // and the error is shown here instead.
+  pendingWhatsApp={invoiceNo:"KJ-"+db.invoiceSeq};
+  const btn=$("#waBill");btn.disabled=true;btn.textContent="Saving bill…";
   toast("Saving bill, then opening WhatsApp…");
   $("#billForm").requestSubmit();
  };
@@ -1151,7 +1180,7 @@ function viewBilling(){
  drawRows(); bindInvoiceActions();
  $("#billForm").onsubmit=e=>{e.preventDefault();const c=calc(),paid=paidNow();
   const errors=billErrors(c,paid);
-  if(errors.length){if(pendingWhatsApp){pendingWhatsApp.tab?.close();pendingWhatsApp=null}notice="Error: "+errors.join(" ");renderAdmin();return}
+  if(errors.length){if(pendingWhatsApp){pendingWhatsApp=null;toast("Bill not saved: "+errors[0])}notice="Error: "+errors.join(" ");renderAdmin();return}
   let custId=$("#billCustomer").value;
   const newCust=!custId?{id:uid("c"),name:$("#billName").value.trim(),phone:$("#billPhone").value.trim(),address:$("#billAddress").value.trim(),token:token(),deleted:false}:null;
   if(newCust){db.customers.push(newCust);custId=newCust.id}
@@ -1166,18 +1195,19 @@ function viewBilling(){
   if(LIVE){
    const payload={invoice:inv,newCustomer:newCust};
    if(offline){db.offlineQueue.push({type:"invoice",offlineId:inv.offlineId,payload,at:new Date().toISOString()});save();
-    if(pendingWhatsApp){pendingWhatsApp.tab?.close();pendingWhatsApp=null;toast("Bill saved offline — send WhatsApp after sync")}
+    if(pendingWhatsApp){pendingWhatsApp=null;toast("Bill saved offline — send WhatsApp after sync")}
     notice=`Bill ${inv.no} saved offline (${inr(inv.total)}). It will sync from Reports when internet returns.`;renderAdmin();return}
    notice="Saving bill…";renderAdmin();
    pushInvoice(payload).then(async(result)=>{audit("create","invoice",inv.no,"saved");
-     await refreshAdmin(`Bill ${inv.no} saved (${inr(inv.total)}). Use Preview / Download PDF / WhatsApp from Recent Bills.`);
-     if(pendingWhatsApp&&pendingWhatsApp.invoiceNo===inv.no){
+     const waPending=pendingWhatsApp&&pendingWhatsApp.invoiceNo===inv.no;pendingWhatsApp=null;
+     try{await refreshAdmin(`Bill ${inv.no} saved (${inr(inv.total)}). Use Preview / Download PDF / WhatsApp from Recent Bills.`)}catch(e){}
+     if(waPending){
       const cust=db.customers.find(x=>x.id===(result&&result.customerId))||
        (result&&result.customerToken?{token:result.customerToken,phone:inv.phone}:null);
-      openWhatsAppInvoice(inv,cust,pendingWhatsApp.tab);pendingWhatsApp=null;
+      openWhatsAppInvoice(inv,cust);
      }})
     .catch(err=>{db.offlineQueue.push({type:"invoice",offlineId:inv.offlineId,payload,at:new Date().toISOString()});save();
-     if(pendingWhatsApp){pendingWhatsApp.tab?.close();pendingWhatsApp=null}
+     if(pendingWhatsApp){pendingWhatsApp=null;toast("Bill could not be saved — WhatsApp not opened. Sync from Reports, then send from Recent Bills.")}
      notice="Error: Bill could not reach the server ("+err.message+"). Saved in offline queue — sync from Reports.";renderAdmin()});
    return;
   }
@@ -1185,8 +1215,8 @@ function viewBilling(){
   audit("create","invoice",inv.no,offline?"saved offline, queued for sync":"saved");
   notice=`Bill ${inv.no} saved (${inr(inv.total)}). ${offline?"Offline: queued for sync.":""} Use Preview / Download PDF / WhatsApp from Recent Bills.`;save();renderAdmin();
   if(pendingWhatsApp&&pendingWhatsApp.invoiceNo===inv.no){
-   if(offline){pendingWhatsApp.tab?.close();toast("Bill saved offline — send WhatsApp after sync")}
-   else openWhatsAppInvoice(inv,db.customers.find(x=>x.id===custId),pendingWhatsApp.tab);
+   if(offline)toast("Bill saved offline — send WhatsApp after sync");
+   else openWhatsAppInvoice(inv,db.customers.find(x=>x.id===custId));
    pendingWhatsApp=null;
   }};
 }
