@@ -889,6 +889,17 @@ let pendingWhatsApp=null;
 function viewBilling(){
  const cust=db.customers.filter(c=>!c.deleted), stock=db.stock.filter(s=>!s.deleted&&s.qty>0);
  const rateFor=(cat,purity)=>cat==="silver"?(db.rates.silver||0):cat==="gold"?(purity==="18K"?db.rates.k18:purity==="24K"?db.rates.k24:db.rates.k22)||0:0;
+ // billRows is created at page load, before live rates arrive, so its first
+ // row can carry rate 0. Fill any untouched metal row from today's rate now,
+ // and again when the IBJA fetch lands if it was still pending.
+ const fillLiveRates=()=>{let changed=false;
+  billRows.forEach(r=>{if(!r.committed&&(r.category==="gold"||r.category==="silver")&&!(Number(r.rate)>0)){
+   const v=rateFor(r.category,r.purity);if(v>0){r.rate=v;changed=true}}});
+  const oldEl=$("#oldRate");
+  if(oldEl&&!(Number(oldEl.value)>0)&&db.rates.k22>0){oldEl.value=db.rates.k22;changed=true}
+  return changed};
+ fillLiveRates();
+ if(!(db.rates.k22>0))loadAutoRates().then(()=>{if(applyEffectiveRates()&&fillLiveRates()&&$("#billRows"))drawRows()});
  const isMetal=r=>r.category==="gold"||r.category==="silver";
  const productValue=r=>r.stockPrice>0?(Number(r.qty)||0)*r.stockPrice:isMetal(r)?(Number(r.qty)||0)*(Number(r.weight)||0)*(Number(r.rate)||0):(Number(r.qty)||0)*(Number(r.rate)||0);
  const itemAmount=r=>productValue(r)+(Number(r.making)||0);
@@ -960,6 +971,7 @@ function viewBilling(){
   return [""];
  }
  function drawRows(){
+  fillLiveRates();
   rowsEl.innerHTML=billRows.map((r,idx)=>{
   if(r.committed&&!r.editing)return `<div class="bill-line">
    <span class="bill-line-no">${idx+1}</span>
@@ -1007,7 +1019,7 @@ function viewBilling(){
     r.rate=rateFor(r.category,r.purity);
     drawRows();return;
    }
-   if(k==="purity"&&r.category==="gold"){r.rate=rateFor("gold",r.purity);drawRows();return}
+   if(k==="purity"&&isMetal(r)){r.rate=rateFor(r.category,r.purity);drawRows();return}
    if(["weight","rate","making"].includes(k))r.stockPrice=0;
    const amtEl=$("#itemAmount"+inp.dataset.r),brEl=$("#itemBreak"+inp.dataset.r);
    if(amtEl)amtEl.textContent=inr(itemAmount(r));
