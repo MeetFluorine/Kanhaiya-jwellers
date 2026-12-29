@@ -148,10 +148,11 @@ function topbar(){return `<header class="topbar"><div class="topbar-inner">${bra
 <div class="ticker"><div class="ticker-track"><div class="ticker-set">${tickerItems()}</div><div class="ticker-set" aria-hidden="true">${tickerItems()}</div></div></div></header>`}
 function tickerItems(){const r=db.rates;return `<span>Gold 24K <b>${inr(r.k24)}/g</b></span><span>Gold 22K <b>${inr(r.k22)}/g</b></span><span>Gold 18K <b>${inr(r.k18)}/g</b></span><span>Silver <b>${inr(r.silver)}/g</b></span><span>Updated <b>${esc(r.updated)}</b></span><span>BIS Hallmarked · HUID</span><span>Old gold exchange</span><span>WhatsApp <b>${SHOP.whatsapp}</b></span>`}
 function footer(){return `<footer class="footer"><div class="footer-grid">
-<div>${brandBlock()}
-<p style="margin-top:14px">Hallmarked gold and silver jewellery, wedding and daily-use bartan, girvi and gold savings scheme at Jaynagar Road, Ladniya.</p></div>
-<div><h4>Collections</h4><a href="#collections">Bridal Gold</a><a href="#collections">Daily Gold</a><a href="#collections">Silver Collection</a><a href="#collections">Bartan Collection</a><a href="#scheme">Gold Scheme</a></div>
-<div><h4>Contact</h4><p style="margin:0 0 8px">${esc(SHOP.address)}<br>Owner: ${esc(SHOP.owner)}<br>WhatsApp: ${SHOP.whatsapp}<br>Mobile: ${SHOP.mobile2}<br>${esc(SHOP.timing)}</p><a class="btn gold small" href="#/admin">Admin Login</a></div>
+<div><h3>${esc(SHOP.name)}</h3>
+<p>BIS hallmarked gold and silver jewellery, wedding and daily-use bartan, girvi and gold savings scheme with transparent billing at today's rate.</p></div>
+<div><h3>Collections</h3><a href="#collections">Bridal Gold</a><a href="#collections">Daily Gold</a><a href="#collections">Silver Collection</a><a href="#collections">Bartan Collection</a><a href="#scheme">Gold Scheme</a></div>
+<div><h3>Contact</h3><p>${esc(SHOP.address)}<br>WhatsApp: ${SHOP.whatsapp}<br>Mobile: ${SHOP.mobile2}<br>${esc(SHOP.timing)}</p>
+<a class="btn gold small" href="#/admin">Shop Owner? Admin Login</a></div>
 </div><div class="footer-bottom">© ${new Date().getFullYear()} ${esc(SHOP.name)} · GSTIN ${SHOP.gstin} · Prices indicative at today's rate</div></footer>`}
 
 function renderHome(){

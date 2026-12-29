@@ -106,7 +106,8 @@ em.accent{font-style:italic;color:var(--gold)}
 .map-pin .label{background:var(--navy);color:#fff;padding:7px 14px;border-radius:10px;font-size:13px;white-space:nowrap;font-weight:700}
 .footer{background:#fff;color:var(--muted);border-top:1px solid var(--line);margin-top:20px}
 .footer-grid{max-width:var(--max);margin:auto;padding:36px clamp(14px,3vw,32px);display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:26px}
-.footer h4{font-family:'Cormorant Garamond',serif;font-size:22px;margin:0 0 10px;color:var(--navy)}
+.footer h3,.footer h4{font-family:'Cormorant Garamond',serif;font-size:22px;margin:0 0 10px;color:var(--navy)}
+.footer a.btn{display:inline-flex;width:auto;margin-top:4px;line-height:1.4}
 .footer p,.footer a{font-size:14px;line-height:1.7;color:var(--muted)}.footer a{display:block;text-decoration:none}.footer a:hover{color:var(--gold)}
 .footer-bottom{border-top:1px solid var(--line);text-align:center;padding:14px;font-size:12.5px;color:var(--muted)}
 /* login + customer */
