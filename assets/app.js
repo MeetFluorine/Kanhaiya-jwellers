@@ -186,37 +186,93 @@ function showWhatsAppReady(i,url){
  ov.querySelector("[data-wa-send]").addEventListener("click",()=>setTimeout(close,300));
  ov.querySelector("[data-wa-send]").focus();
 }
-async function invoiceLinkWorks(tok,no){
- if(!tok)return false;
- try{const d=await window.KJ_API.customerInvoice(tok,no);
-  return !!(d&&(d.invoice||(d.invoices||[]).some(x=>x.invoice_no===no)))}catch(e){return false}
+// Returns {ok, status}: status is the Edge Function HTTP status (0 = network
+// error) so failures can be told apart — 404 token/invoice not found,
+// 429 rate-limited, 500 function error. Tries invoice mode first, then
+// account mode: the customer page renders the invoice from either shape,
+// so either one proving the bill is reachable means the link works.
+async function invoiceLinkCheck(tok,no){
+ if(!tok||String(tok).length<32)return{ok:false,status:0};
+ let status=0;
+ for(const call of["customerInvoice","customerAccount"]){
+  try{const d=call==="customerInvoice"
+    ?await window.KJ_API.customerInvoice(tok,no)
+    :await window.KJ_API.customerAccount(tok);
+   if(d&&(d.invoice||(d.invoices||[]).some(x=>x.invoice_no===no)))return{ok:true,status:200};
+   status=200;
+  }catch(e){status=e&&e.status?e.status:0;
+   if(status===429||status>=500||status===0){
+    await new Promise(r=>setTimeout(r,1200));
+    try{const d=await window.KJ_API.customerAccount(tok);
+     if(d&&(d.invoices||[]).some(x=>x.invoice_no===no))return{ok:true,status:200};
+    }catch(e2){status=e2&&e2.status?e2.status:0}
+   }
+  }
+ }
+ return{ok:false,status};
 }
+async function invoiceLinkWorks(tok,no){return(await invoiceLinkCheck(tok,no)).ok}
 // Before any WhatsApp send, prove the private link opens on the server.
-// If the token we hold does not match the database (stale tab, pre-fix
-// bill, partial save), repair from the DB row / patch a fresh token and
-// re-verify. A dead link is never sent; failure is told to the owner.
+// Repair covers every way a real bill can fail that check: stale local
+// token, short/missing DB token, soft-deleted customer row (function
+// excludes deleted customers), invoice pointing at a different/null
+// customer, and draft status (function only serves issued/cancelled).
+// A dead link is never sent; failure names the server status.
+const isUuid=v=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v||""));
 async function verifiedInvoiceCustomer(i,c){
  if(!LIVE)return c;
- if(c&&await invoiceLinkWorks(c.token,i.no))return c;
- const custId=(c&&c.id)||i.customerId;
- if(custId&&/^[0-9a-f-]{36}$/i.test(String(custId))){
-  try{
-   const rows=await window.KJ_API.list("customers",{select:"id,phone,public_token,deleted_at",id:"eq."+custId,limit:1});
-   const row=rows&&rows[0];
-   if(row&&!row.deleted_at){
-    if(row.public_token&&(!c||row.public_token!==c.token)){
-     const fixed={...(c||{}),id:row.id,phone:(c&&c.phone)||row.phone||i.phone,token:row.public_token};
-     if(await invoiceLinkWorks(fixed.token,i.no))return fixed;
-    }
-    if(!row.public_token||String(row.public_token).length<32){
-     const fresh=token();
-     await window.KJ_API.update("customers",row.id,{public_token:fresh});
-     const fixed={...(c||{}),id:row.id,phone:(c&&c.phone)||row.phone||i.phone,token:fresh};
-     if(await invoiceLinkWorks(fixed.token,i.no))return fixed;
-    }
-   }
-  }catch(e){/* fall through to the owner-facing error below */}
- }
+ let check=c?await invoiceLinkCheck(c.token,i.no):{ok:false,status:0};
+ if(check.ok)return c;
+ const api=window.KJ_API;
+ try{
+  // Ground truth from DB: the invoice row itself, then its customer.
+  let invRow=null;
+  if(isUuid(i.id)){
+   const rows=await api.list("invoices",{select:"id,invoice_no,customer_id,status,deleted_at",id:"eq."+i.id,limit:1});
+   invRow=rows&&rows[0]||null;
+  }
+  if(!invRow){
+   const rows=await api.list("invoices",{select:"id,invoice_no,customer_id,status,deleted_at",invoice_no:"eq."+i.no,limit:1});
+   invRow=rows&&rows[0]||null;
+  }
+  if(!invRow||invRow.deleted_at){i._linkFail="bill not found on server";return null}
+  if(invRow.status==="draft"){
+   await api.update("invoices",invRow.id,{status:"issued"});invRow.status="issued";
+  }
+  let custId=invRow.customer_id||(c&&c.id)||i.customerId;
+  let row=null;
+  if(isUuid(custId)){
+   const rows=await api.list("customers",{select:"id,phone,public_token,deleted_at",id:"eq."+custId,limit:1});
+   row=rows&&rows[0]||null;
+  }
+  if(!row&&c&&isUuid(c.id)&&c.id!==custId){
+   const rows=await api.list("customers",{select:"id,phone,public_token,deleted_at",id:"eq."+c.id,limit:1});
+   row=rows&&rows[0]||null;
+   if(row){await api.update("invoices",invRow.id,{customer_id:row.id});custId=row.id}
+  }
+  if(!row){i._linkFail="customer not found on server";return null}
+  if(invRow.customer_id!==row.id){
+   await api.update("invoices",invRow.id,{customer_id:row.id});
+  }
+  const mk=tok=>({...(c||{}),id:row.id,phone:(c&&c.phone)||row.phone||i.phone,token:tok});
+  // Restore a soft-deleted customer and/or adopt the DB token.
+  if(row.deleted_at||!row.public_token||String(row.public_token).length<32){
+   const fresh=row.public_token&&String(row.public_token).length>=32?row.public_token:token();
+   await api.update("customers",row.id,{public_token:fresh,deleted_at:null});
+   row.public_token=fresh;row.deleted_at=null;
+  }
+  check=await invoiceLinkCheck(row.public_token,i.no);
+  if(check.ok)return mk(row.public_token);
+  // Last resort: DB token still not recognised by the function (404) —
+  // rotate to a fresh token, restore the row, and re-verify.
+  if(check.status===404||check.status===400){
+   const fresh=token();
+   await api.update("customers",row.id,{public_token:fresh,deleted_at:null});
+   check=await invoiceLinkCheck(fresh,i.no);
+   if(check.ok)return mk(fresh);
+  }
+  i._linkFail="server "+(check.status||"unreachable");
+ }catch(e){i._linkFail=(e&&e.message)||"repair failed"}
  return null;
 }
 async function openWhatsAppInvoice(i,c){
@@ -224,7 +280,7 @@ async function openWhatsAppInvoice(i,c){
  if(phone.length<10){toast("Customer mobile number is missing — bill saved, add the number and send from Recent Bills");return false}
  if(LIVE)toast("Checking invoice link…");
  c=await verifiedInvoiceCustomer(i,c);
- if(LIVE&&!c){toast("Invoice link could not be verified on the server — refresh the page, check the bill is in Recent Bills, then send again");return false}
+ if(LIVE&&!c){toast("Invoice link could not be verified ("+(i._linkFail||"unknown")+"). Refresh the page and send again from Recent Bills; if it repeats, tell the developer this message");return false}
  const url=waLink(phone,waInvoiceText(i,c));
  // Called after an async save, so the browser may block window.open.
  // Never pre-open a blank tab (it strands if anything fails): try to
