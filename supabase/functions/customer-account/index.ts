@@ -7,9 +7,10 @@
 //
 // Deploy note: callers should send the anon/publishable key in the apikey /
 // Authorization headers (standard supabase-js functions.invoke does this), or
-// deploy with --no-verify-jwt if the public page calls it bare. The
-// SUPABASE_SERVICE_ROLE_KEY is auto-provided to Edge Functions and must never
-// be exposed to the browser.
+// deploy with --no-verify-jwt if the public page calls it bare. The secret /
+// service-role key is auto-provided to Edge Functions (see secretKey() below
+// for the env names, which differ on newer projects) and must never be
+// exposed to the browser.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -56,6 +57,38 @@ function toNumber(value: unknown): number | null {
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * Resolve the secret / service-role key from Edge Function env.
+ * Newer Supabase projects expose SUPABASE_SECRET_KEYS (a JSON dictionary)
+ * and mark SUPABASE_SERVICE_ROLE_KEY deprecated, so try, in order:
+ * SUPABASE_SECRET_KEY, SUPABASE_SERVICE_ROLE_KEY, then parse
+ * SUPABASE_SECRET_KEYS JSON (default / first string value).
+ */
+function secretKey(): string | null {
+  const direct =
+    Deno.env.get("SUPABASE_SECRET_KEY") ??
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (direct) return direct;
+
+  const dict = Deno.env.get("SUPABASE_SECRET_KEYS");
+  if (dict) {
+    try {
+      const parsed = JSON.parse(dict);
+      if (parsed && typeof parsed === "object") {
+        if (typeof parsed.default === "string" && parsed.default) {
+          return parsed.default;
+        }
+        for (const value of Object.values(parsed)) {
+          if (typeof value === "string" && value) return value;
+        }
+      }
+    } catch (err) {
+      console.error("customer-account: SUPABASE_SECRET_KEYS parse failed", err);
+    }
+  }
+  return null;
 }
 
 function clientIp(req: Request): string {
@@ -158,9 +191,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   // --- Service-role client (server-side only) -------------------------------
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const serviceRoleKey = secretKey();
   if (!supabaseUrl || !serviceRoleKey) {
-    console.error("customer-account: missing SUPABASE_URL / SERVICE_ROLE_KEY");
+    console.error(
+      "customer-account: missing SUPABASE_URL / secret key env",
+    );
     return jsonResponse({ error: "Server error" }, 500);
   }
 

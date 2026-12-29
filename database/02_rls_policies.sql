@@ -94,6 +94,18 @@ drop policy if exists "staff delete product photos" on storage.objects;
 create policy "staff delete product photos" on storage.objects
   for delete to authenticated using (bucket_id = 'product-photos' and public.is_staff());
 
+-- ---- Service role grants (Edge Function customer-account) ----
+-- Tables created via SQL Editor may not get default service_role grants on
+-- newer projects; without these the Edge Function gets
+-- "permission denied for table customers". Service role bypasses RLS, so
+-- this is server-side only — never expose the secret key to the browser.
+grant select, insert, update, delete on all tables in schema public to service_role;
+grant usage, select on all sequences in schema public to service_role;
+alter default privileges in schema public
+  grant select, insert, update, delete on tables to service_role;
+alter default privileges in schema public
+  grant usage, select on sequences to service_role;
+
 -- ---- Owner profile (run AFTER creating the owner Auth user) ----
 -- Replace the email if needed; safe to re-run.
 insert into public.profiles (id, full_name, role)
