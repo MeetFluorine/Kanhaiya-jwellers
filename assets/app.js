@@ -27,7 +27,7 @@ async function compressPhoto(file,maxDim,maxBytes){
  return blob;
 }
 window.KJ_COMPRESS_PHOTO=compressPhoto;
-const token=()=>[...crypto.getRandomValues(new Uint8Array(18))].map(b=>b.toString(16).padStart(2,"0")).join("");
+const token=()=>[...crypto.getRandomValues(new Uint8Array(24))].map(b=>b.toString(16).padStart(2,"0")).join("");
 
 const seed={
  rates:{k24:7850,k22:7200,k18:5900,silver:95,updated:today()},
@@ -186,9 +186,45 @@ function showWhatsAppReady(i,url){
  ov.querySelector("[data-wa-send]").addEventListener("click",()=>setTimeout(close,300));
  ov.querySelector("[data-wa-send]").focus();
 }
-function openWhatsAppInvoice(i,c){
+async function invoiceLinkWorks(tok,no){
+ if(!tok)return false;
+ try{const d=await window.KJ_API.customerInvoice(tok,no);
+  return !!(d&&(d.invoice||(d.invoices||[]).some(x=>x.invoice_no===no)))}catch(e){return false}
+}
+// Before any WhatsApp send, prove the private link opens on the server.
+// If the token we hold does not match the database (stale tab, pre-fix
+// bill, partial save), repair from the DB row / patch a fresh token and
+// re-verify. A dead link is never sent; failure is told to the owner.
+async function verifiedInvoiceCustomer(i,c){
+ if(!LIVE)return c;
+ if(c&&await invoiceLinkWorks(c.token,i.no))return c;
+ const custId=(c&&c.id)||i.customerId;
+ if(custId&&/^[0-9a-f-]{36}$/i.test(String(custId))){
+  try{
+   const rows=await window.KJ_API.list("customers",{select:"id,phone,public_token,deleted_at",id:"eq."+custId,limit:1});
+   const row=rows&&rows[0];
+   if(row&&!row.deleted_at){
+    if(row.public_token&&(!c||row.public_token!==c.token)){
+     const fixed={...(c||{}),id:row.id,phone:(c&&c.phone)||row.phone||i.phone,token:row.public_token};
+     if(await invoiceLinkWorks(fixed.token,i.no))return fixed;
+    }
+    if(!row.public_token||String(row.public_token).length<32){
+     const fresh=token();
+     await window.KJ_API.update("customers",row.id,{public_token:fresh});
+     const fixed={...(c||{}),id:row.id,phone:(c&&c.phone)||row.phone||i.phone,token:fresh};
+     if(await invoiceLinkWorks(fixed.token,i.no))return fixed;
+    }
+   }
+  }catch(e){/* fall through to the owner-facing error below */}
+ }
+ return null;
+}
+async function openWhatsAppInvoice(i,c){
  const phone=String(i.phone||(c&&c.phone)||"").replace(/\D/g,"");
  if(phone.length<10){toast("Customer mobile number is missing — bill saved, add the number and send from Recent Bills");return false}
+ if(LIVE)toast("Checking invoice link…");
+ c=await verifiedInvoiceCustomer(i,c);
+ if(LIVE&&!c){toast("Invoice link could not be verified on the server — refresh the page, check the bill is in Recent Bills, then send again");return false}
  const url=waLink(phone,waInvoiceText(i,c));
  // Called after an async save, so the browser may block window.open.
  // Never pre-open a blank tab (it strands if anything fails): try to
@@ -549,8 +585,20 @@ function customerInvoicePage(c,i,tokenValue){
  $("#custInvDownload").onclick=()=>downloadInvoicePDF(i,$(".inv-sheet"));
  $("#custInvPrint").onclick=()=>printInvoice(i);
 }
-function customerLinkError(tokenValue){
- $("#app").innerHTML=topbar()+`<main class="customer-wrap"><div class="notice error">This account link is not valid. Please ask the shop for a new link.</div></main>`+footer();
+function customerLinkError(tokenValue,detail){
+ $("#app").innerHTML=topbar()+`<main class="customer-wrap"><div class="notice error">This account link is not valid. Please ask the shop for a new link.${detail?`<br><small>Check: ${esc(detail)}</small>`:""}</div></main>`+footer();
+}
+function renderInvoiceFromAccount(data,invoiceNo,tokenValue){
+ const inv=(data&&data.invoices||[]).find(x=>x.invoice_no===invoiceNo);
+ if(!inv)return false;
+ const items=(inv.items||[]).map(x=>({description:x.description,hsn:"7113",qty:num(x.qty),rate:num(x.rate),weight:"",purity:"",making:0,huid:"",gst:3,amount:num(x.amount)}));
+ const taxable=items.reduce((a,x)=>a+x.amount,0),total=num(inv.grand_total);
+ const gst=Math.max(0,total-taxable);
+ customerInvoicePage(data.customer,{no:inv.invoice_no,date:String(inv.created_at).slice(0,10),createdAt:inv.created_at,
+  customerName:data.customer.name,phone:data.customer.phone||"",address:data.customer.address||"",
+  items,taxable,cgst:gst/2,sgst:gst/2,round:0,total,paid:num(inv.amount_paid),paymentMode:"",
+  payments:(data.payments||[]).filter(x=>x.invoice_id===inv.id)},tokenValue);
+ return true;
 }
 function renderCustomer(tokenValue,invoiceNo){
  if(LIVE){renderCustomerLive(tokenValue,invoiceNo);return}
@@ -574,21 +622,23 @@ async function renderCustomerLive(tokenValue,invoiceNo){
  $("#app").innerHTML=topbar()+`<main class="customer-wrap"><div class="notice">Loading ${invoiceNo?"your invoice":"your account"}…</div></main>`+footer();
  try{
   if(invoiceNo){
-   const data=await window.KJ_API.customerInvoice(tokenValue,invoiceNo);
+   let data;
+   try{data=await window.KJ_API.customerInvoice(tokenValue,invoiceNo)}
+   catch(e){
+    // Distinguish a bad account link from a missing invoice: if the
+    // account opens, render the invoice from it / say exactly what is
+    // missing instead of a generic "link not valid".
+    let acct=null;try{acct=await window.KJ_API.customerAccount(tokenValue)}catch(_){}
+    if(acct&&renderInvoiceFromAccount(acct,invoiceNo,tokenValue))return;
+    customerLinkError(tokenValue,acct
+     ?`account found, invoice ${invoiceNo} not found (deleted or not synced yet) · code length ${String(tokenValue||"").length}`
+     :`account not found · invoice ${invoiceNo} · code length ${String(tokenValue||"").length} · server ${e.status||"error"}`);
+    return;
+   }
    if(!data||!data.invoice){
     // Older deployed function ignores invoice_no and returns account data.
-    // Render the invoice from that same response (no extra request/egress)
-    // so WhatsApp links never dead-end; full tax fields return once the
-    // updated function is redeployed.
-    const inv=(data&&data.invoices||[]).find(x=>x.invoice_no===invoiceNo);
-    if(!inv)throw new Error("Invoice not found");
-    const items=(inv.items||[]).map(x=>({description:x.description,hsn:"7113",qty:num(x.qty),rate:num(x.rate),weight:"",purity:"",making:0,huid:"",gst:3,amount:num(x.amount)}));
-    const taxable=items.reduce((a,x)=>a+x.amount,0),total=num(inv.grand_total);
-    const gst=Math.max(0,total-taxable);
-    customerInvoicePage(data.customer,{no:inv.invoice_no,date:String(inv.created_at).slice(0,10),createdAt:inv.created_at,
-     customerName:data.customer.name,phone:data.customer.phone||"",address:data.customer.address||"",
-     items,taxable,cgst:gst/2,sgst:gst/2,round:0,total,paid:num(inv.amount_paid),paymentMode:"",
-     payments:(data.payments||[]).filter(x=>x.invoice_id===inv.id)},tokenValue);
+    if(renderInvoiceFromAccount(data,invoiceNo,tokenValue))return;
+    customerLinkError(tokenValue,`account found, invoice ${invoiceNo} not found (deleted or not synced yet) · code length ${String(tokenValue||"").length}`);
     return;
    }
    const v=data.invoice;
@@ -610,7 +660,7 @@ async function renderCustomerLive(tokenValue,invoiceNo){
    (data.payments||[]).map(x=>({date:String(x.created_at).slice(0,10),mode:x.mode,amount:x.amount})),
    (data.girvi||[]).map(g=>({item:g.item_description,loan:g.loan_amount,due:g.due_date,status:g.status})),
    (data.schemes||[]).map(g=>({monthly:g.monthly_amount,paidMonths:g.months_paid,totalMonths:g.months_total,nextDue:g.next_due_date,status:g.status})),tokenValue);
- }catch(e){customerLinkError(tokenValue)}
+ }catch(e){customerLinkError(tokenValue,`account not found · code length ${String(tokenValue||"").length} · server ${e.status||"error"}`)}
 }
 
 function eyeBtn(){return `<button type="button" class="eye-btn" aria-label="Show password" title="Show password"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></button>`}
@@ -894,8 +944,16 @@ async function deleteBill(inv){
 async function pushInvoice(payload){
  const api=window.KJ_API,inv=payload.invoice;let custId=inv.customerId,customerToken=null;
  if(payload.newCustomer){
-  const row=await api.insert("customers",{name:payload.newCustomer.name,phone:payload.newCustomer.phone||null,address:payload.newCustomer.address||null,public_token:payload.newCustomer.token});
-  custId=row.id;customerToken=row.public_token||null;
+  try{
+   const row=await api.insert("customers",{name:payload.newCustomer.name,phone:payload.newCustomer.phone||null,address:payload.newCustomer.address||null,public_token:payload.newCustomer.token});
+   custId=row.id;customerToken=row.public_token||payload.newCustomer.token;
+  }catch(err){
+   // Sync retry after a partial save: customer already exists with this
+   // token — reuse that row instead of failing forever on the unique key.
+   const rows=await api.list("customers",{select:"id,public_token",public_token:"eq."+payload.newCustomer.token,limit:1}).catch(()=>null);
+   if(!rows||!rows[0])throw err;
+   custId=rows[0].id;customerToken=rows[0].public_token;
+  }
  }
  const saved=await api.insert("invoices",{invoice_no:inv.no,customer_id:custId,customer_name:inv.customerName,
   customer_phone:inv.phone||null,customer_address:inv.address||null,taxable_amount:inv.taxable,cgst_amount:inv.cgst,
