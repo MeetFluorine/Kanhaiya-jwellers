@@ -105,27 +105,194 @@ em.accent{font-style:italic;color:var(--gold)}
 .map-pin{position:absolute;left:50%;top:44%;transform:translate(-50%,-100%);text-align:center}
 .map-pin .dot{width:18px;height:18px;background:var(--red);border:3px solid #fff;border-radius:50%;margin:8px auto 0;box-shadow:0 4px 14px rgba(0,0,0,.3)}
 .map-pin .label{background:var(--navy);color:#fff;padding:7px 14px;border-radius:10px;font-size:13px;white-space:nowrap;font-weight:700}
-/* footer — premium 3-column (40/25/35), spec 29 Dec 2026 */
-.footer{--f-head:#172033;--f-body:#64748B;--f-accent:#C9A33B;--f-divider:#E5E7EB;background:#FFFFFF;color:var(--f-body);border-top:1px solid var(--f-divider);margin-top:20px}
-.footer .footer-grid{max-width:1400px;margin:0 auto;padding:56px clamp(20px,4vw,48px) 48px;display:grid;grid-template-columns:1.6fr 1fr 1.4fr;gap:clamp(32px,5vw,72px);align-items:start}
-.footer .footer-grid>*{min-width:0;overflow-wrap:break-word}
-.footer h3{font-family:'Cormorant Garamond',serif;font-size:26px;font-weight:600;line-height:1.15;margin:0 0 16px;color:var(--f-head)}
-.footer .footer-brand h3{font-size:30px;margin-bottom:14px}
-.footer p{font-size:15px;line-height:1.75;color:var(--f-body);margin:0}
-.footer .footer-brand p{max-width:480px}
-.footer .footer-contact p{line-height:1.9}
-.footer .footer-timing{margin-top:10px}
-.footer a{color:var(--f-body);text-decoration:none}
-.footer .footer-links a{display:block;font-size:15px;line-height:1.5;padding:5px 0;transition:color .2s ease,transform .2s ease}
-.footer .footer-links a:first-of-type{padding-top:0}
-.footer .footer-links a:hover{color:var(--f-accent);transform:translateX(3px)}
-.footer .footer-contact a{transition:color .2s ease}
-.footer .footer-contact a:hover{color:var(--f-accent)}
-.footer a.btn{display:inline-flex;width:auto;margin-top:18px;padding:12px 22px;border-radius:12px;border-color:transparent;background:linear-gradient(135deg,#D9B45C,var(--f-accent));color:#241a02;font-size:14.5px;font-weight:600;line-height:1.4;transition:transform .2s ease,box-shadow .2s ease,filter .2s ease}
-.footer a.btn:hover{transform:translateY(-1px);filter:brightness(1.04);box-shadow:0 8px 20px rgba(201,163,59,.35)}
-.footer-bottom{border-top:1px solid var(--f-divider);text-align:center;padding:22px clamp(16px,3vw,32px);font-size:13px;line-height:1.6;color:var(--f-body)}
-@media(max-width:960px){.footer .footer-grid{grid-template-columns:1fr 1fr;gap:36px clamp(28px,5vw,48px);padding:48px clamp(20px,4vw,40px) 40px}.footer .footer-brand{grid-column:1/-1}}
-@media(max-width:640px){.footer .footer-grid{grid-template-columns:1fr;gap:32px;padding:44px 20px 36px}.footer .footer-brand{grid-column:auto}.footer .footer-brand h3{font-size:27px}.footer h3{font-size:24px}}
+/* =================================
+   KANHAIYA JEWELLERS - PREMIUM FOOTER
+================================= */
+
+.footer {
+  --f-head: #172033;
+  --f-body: #64748B;
+  --f-accent: #C9A33B;
+  --f-divider: #E5E7EB;
+
+  background: #fff;
+  color: var(--f-body);
+  border-top: 1px solid var(--f-divider);
+  margin-top: 20px;
+}
+
+/* Main footer layout */
+
+.footer .footer-grid {
+  width: 100%;
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 44px 40px 40px;
+
+  display: grid;
+  grid-template-columns: 1.5fr 0.8fr 1fr;
+  gap: 64px;
+  align-items: start;
+}
+
+.footer .footer-grid > * {
+  min-width: 0;
+}
+
+/* Headings */
+
+.footer h3 {
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 25px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--f-head);
+  margin: 0 0 14px;
+}
+
+.footer .footer-brand h3 {
+  font-size: 29px;
+  margin-bottom: 12px;
+}
+
+/* Description */
+
+.footer p {
+  font-family: 'Manrope', sans-serif;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--f-body);
+  margin: 0;
+}
+
+.footer .footer-brand p {
+  max-width: 490px;
+}
+
+/* Collection links */
+
+.footer .footer-links a {
+  display: block;
+  width: fit-content;
+  padding: 4px 0;
+
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--f-body);
+
+  transition: color 0.2s ease, transform 0.2s ease;
+}
+
+.footer .footer-links a:hover {
+  color: var(--f-accent);
+  transform: translateX(3px);
+}
+
+/* Contact */
+
+.footer .footer-contact p {
+  line-height: 1.9;
+}
+
+.footer .footer-contact a:not(.btn) {
+  color: var(--f-body);
+  transition: color 0.2s ease;
+}
+
+.footer .footer-contact a:not(.btn):hover {
+  color: var(--f-accent);
+}
+
+.footer .footer-timing {
+  margin-top: 7px;
+}
+
+/* Admin button */
+
+.footer a.btn.gold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  margin-top: 16px;
+  padding: 11px 19px;
+
+  border: none;
+  border-radius: 10px;
+
+  background: linear-gradient(135deg, #E3C15B, #C9A33B);
+  color: #241A02;
+
+  font-size: 14px;
+  font-weight: 700;
+
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.footer a.btn.gold:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 5px 14px rgba(201, 163, 59, 0.22);
+}
+
+/* Copyright */
+
+.footer-bottom {
+  border-top: 1px solid var(--f-divider);
+  text-align: center;
+
+  padding: 18px 20px;
+
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--f-body);
+}
+
+/* Tablet */
+
+@media (max-width: 960px) {
+  .footer .footer-grid {
+    grid-template-columns: 1.3fr 1fr;
+    gap: 32px 40px;
+    padding: 40px 32px;
+  }
+
+  .footer .footer-brand {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Mobile */
+
+@media (max-width: 640px) {
+  .footer .footer-grid {
+    grid-template-columns: 1fr;
+    gap: 28px;
+    padding: 36px 22px 32px;
+  }
+
+  .footer .footer-brand {
+    grid-column: auto;
+  }
+
+  .footer .footer-brand h3 {
+    font-size: 27px;
+  }
+
+  .footer h3 {
+    font-size: 23px;
+    margin-bottom: 10px;
+  }
+
+  .footer p,
+  .footer .footer-links a {
+    font-size: 14px;
+  }
+
+  .footer-bottom {
+    padding: 16px;
+    font-size: 12px;
+  }
+}
 /* login + customer */
 .login-wrap{min-height:100vh;display:grid;place-items:center;padding:22px 14px;background:radial-gradient(900px 500px at 80% -10%,rgba(230,198,92,.35),transparent),linear-gradient(160deg,#fff,var(--gold-soft))}
 .login{width:min(440px,100%);background:var(--card);border-radius:22px;padding:32px 28px;box-shadow:0 30px 70px rgba(0,0,0,.4)}.login .brand{margin-bottom:6px}.login .btn{width:100%}.login .actions{display:grid;gap:10px;margin-top:16px}
