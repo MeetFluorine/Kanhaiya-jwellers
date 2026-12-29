@@ -737,15 +737,116 @@ function viewDashboard(){
  bindInvoiceActions();
 }
 function invoiceTable(list){
+ const owner=!!(session&&session.role==="owner");
  return `<div class="table-wrap"><table><tr><th>Bill No</th><th>Date</th><th>Customer</th><th>Total</th><th>Paid</th><th>Balance</th><th>Action</th></tr>
  ${list.map(i=>`<tr><td>${esc(i.no)}</td><td>${esc(i.date)}</td><td>${esc(i.customerName)}</td><td>${inr(i.total)}</td><td>${inr(i.paid)}</td><td>${inr(Math.max(0,i.total-i.paid))}</td>
- <td><button class="btn small" data-preview="${i.id}">Preview</button> <button class="btn small" data-download="${i.id}">Download PDF</button> <button class="btn small whatsapp" data-wa="${i.id}">WhatsApp</button></td></tr>`).join("")||'<tr><td colspan="7">No bills yet.</td></tr>'}</table></div>`;
+ <td><button class="btn small" data-preview="${i.id}">Preview</button> <button class="btn small" data-download="${i.id}">Download PDF</button> <button class="btn small whatsapp" data-wa="${i.id}">WhatsApp</button>${owner?` <button class="btn small danger" data-delete-bill="${i.id}" title="Delete this bill (owner only)">Delete</button>`:""}</td></tr>`).join("")||'<tr><td colspan="7">No bills yet.</td></tr>'}</table></div>`;
 }
 function bindInvoiceActions(root=document){
  $$("[data-preview]",root).forEach(b=>b.onclick=()=>previewInvoice(db.invoices.find(i=>i.id===b.dataset.preview)));
  $$("[data-download]",root).forEach(b=>b.onclick=()=>downloadInvoicePDF(db.invoices.find(i=>i.id===b.dataset.download)));
  $$("[data-wa]",root).forEach(b=>b.onclick=()=>{const i=db.invoices.find(x=>x.id===b.dataset.wa);const c=db.customers.find(x=>x.id===i.customerId);
   openWhatsAppInvoice(i,c)});
+ $$("[data-delete-bill]",root).forEach(b=>b.onclick=()=>deleteBill(db.invoices.find(i=>i.id===b.dataset.deleteBill)));
+}
+// ---- Delete bill (owner only): soft-delete + stock restore + khata reversal ----
+// The invoice row is never hard-deleted: deleted_at hides it from Recent
+// Bills, totals, khata summary and the customer private link, and it stays
+// in backups/audit. Linked payments are soft-deleted too, so the customer's
+// khata balance drops by the bill total and the paid amount. Stock pieces
+// deducted at billing go back into stock quantity.
+function billStockRestore(inv){
+ const byId=new Map();
+ (inv.items||[]).forEach(r=>{if(r.stockId&&Number(r.qty)>0){
+  const cur=byId.get(r.stockId)||{stockId:r.stockId,qty:0,name:r.description||"Stock item"};
+  cur.qty+=Number(r.qty);byId.set(r.stockId,cur)}});
+ return [...byId.values()];
+}
+function confirmDeleteBill(inv){
+ return new Promise(resolve=>{
+  document.querySelector(".kj-confirm-overlay")?.remove();
+  const restore=billStockRestore(inv);
+  const ov=document.createElement("div");
+  ov.className="kj-confirm-overlay no-print";
+  ov.innerHTML=`<div class="kj-confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="kjDelTitle">
+   <div class="kj-confirm-icon">${icon("shield")}</div>
+   <h3 id="kjDelTitle">Delete bill ${esc(inv.no)}?</h3>
+   <p class="muted">${esc(inv.customerName)} · Total <b>${inr(inv.total)}</b> · Paid <b>${inr(inv.paid)}</b></p>
+   <ul class="kj-confirm-list">
+    <li>The bill will be removed from billing history and the customer's private link.</li>
+    ${restore.length?`<li>Stock quantity will be restored: ${restore.map(r=>`${esc(r.name)} × ${r.qty}`).join(", ")}.</li>`:""}
+    ${inv.paid>0?`<li>The ${inr(inv.paid)} payment recorded with this bill will be removed from the customer's khata.</li>`:""}
+    <li>The record is kept safely in backup and audit trail — it is not erased permanently.</li>
+   </ul>
+   <div class="kj-confirm-btns">
+    <button type="button" class="btn" data-del-cancel>Cancel</button>
+    <button type="button" class="btn danger-solid" data-del-confirm>Delete Bill</button>
+   </div></div>`;
+  document.body.appendChild(ov);
+  document.body.style.overflow="hidden";
+  const done=v=>{ov.remove();document.body.style.overflow="";document.removeEventListener("keydown",onKey);resolve(v)};
+  const onKey=e=>{if(e.key==="Escape")done(false)};
+  document.addEventListener("keydown",onKey);
+  ov.querySelector("[data-del-cancel]").onclick=()=>done(false);
+  ov.querySelector("[data-del-confirm]").onclick=()=>done(true);
+  ov.onclick=e=>{if(e.target===ov)done(false)};
+  ov.querySelector("[data-del-cancel]").focus();
+ });
+}
+let deletingBill=false;
+async function deleteBill(inv){
+ if(!inv||inv.deleted||deletingBill)return;
+ if(!session||session.role!=="owner"){toast("Only the shop owner can delete a bill.");return}
+ if(!await confirmDeleteBill(inv))return;
+ deletingBill=true;
+ const restore=billStockRestore(inv);
+ try{
+  // Bill still in the offline queue never reached the server: drop it from
+  // the queue and undo the local stock/payment effects only.
+  const queued=db.offlineQueue.some(q=>q.id===inv.id||(q.payload&&q.payload.invoice&&q.payload.invoice.no===inv.no));
+  if(queued){
+   db.offlineQueue=db.offlineQueue.filter(q=>!(q.id===inv.id||(q.payload&&q.payload.invoice&&q.payload.invoice.no===inv.no)));
+   restore.forEach(r=>{const s=db.stock.find(x=>x.id===r.stockId);if(s)s.qty+=r.qty});
+   db.payments=db.payments.filter(p=>!(p.invoiceNo===inv.no&&p.customerId===inv.customerId));
+   inv.deleted=true;audit("soft-delete","invoice",inv.no,"offline bill removed before sync");
+   notice=`Bill ${inv.no} deleted. It had not synced yet, so stock and khata are restored.`;
+   save();renderAdmin();return;
+  }
+  if(LIVE){
+   const api=window.KJ_API,problems=[];
+   // Soft-delete the invoice first: it disappears from history/khata/link
+   // even if a later step fails, and a retry can never double-restore stock.
+   try{await api.softDelete("invoices",inv.id)}
+   catch(err){notice="Error: Bill could not be deleted ("+err.message+"). Nothing was changed.";renderAdmin();return}
+   let payRemoved=0;
+   try{
+    const pays=await api.list("payments",{select:"id,amount",invoice_id:"eq."+inv.id,deleted_at:"is.null",limit:LIM.pageSize});
+    for(const p of pays||[]){await api.softDelete("payments",p.id);payRemoved+=num(p.amount)}
+   }catch(err){problems.push("khata payment removal failed ("+err.message+")")}
+   for(const r of restore){
+    try{
+     const local=db.stock.find(x=>x.id===r.stockId);
+     let cur=local?local.qty:null;
+     if(cur===null){const rows=await api.list("stock_items",{select:"id,qty",id:"eq."+r.stockId,limit:1});cur=rows&&rows[0]?num(rows[0].qty):null}
+     if(cur===null)throw new Error("stock item not found");
+     await api.update("stock_items",r.stockId,{qty:cur+r.qty});
+    }catch(err){problems.push(`stock restore for ${r.name} failed (${err.message})`)}
+   }
+   audit("soft-delete","invoice",inv.no,`total ${inr(inv.total)}, khata payment removed ${inr(payRemoved)}, stock restored ${restore.map(r=>r.name+" x"+r.qty).join(", ")||"none"}${problems.length?"; problems: "+problems.join("; "):""}`);
+   await refreshAdmin(problems.length
+    ?`Bill ${inv.no} deleted, but please check: ${problems.join("; ")}.`
+    :`Bill ${inv.no} deleted. Stock quantity and customer khata are restored.`);
+   return;
+  }
+  // Demo mode: same effects on local data.
+  restore.forEach(r=>{const s=db.stock.find(x=>x.id===r.stockId);if(s)s.qty+=r.qty});
+  const payRemoved=db.payments.filter(p=>p.invoiceNo===inv.no&&p.customerId===inv.customerId).reduce((a,p)=>a+p.amount,0);
+  db.payments=db.payments.filter(p=>!(p.invoiceNo===inv.no&&p.customerId===inv.customerId));
+  inv.deleted=true;
+  audit("soft-delete","invoice",inv.no,`total ${inr(inv.total)}, khata payment removed ${inr(payRemoved)}, stock restored ${restore.map(r=>r.name+" x"+r.qty).join(", ")||"none"}`);
+  notice=`Bill ${inv.no} deleted. Stock quantity and customer khata are restored.`;
+  save();renderAdmin();
+ }finally{deletingBill=false}
 }
 async function pushInvoice(payload){
  const api=window.KJ_API,inv=payload.invoice;let custId=inv.customerId,customerToken=null;
