@@ -940,7 +940,7 @@ function viewBilling(){
  <section class="card bill-section"><div class="bill-sec-head"><span class="bill-step">1</span><div><h3>Customer details</h3><p>Select an existing customer, or enter name and mobile.</p></div></div>
  <div class="form bill-form">
  <div class="field span2"><label>Existing Customer</label><select id="billCustomer"><option value="">New / walk-in customer</option>${cust.map(c=>`<option value="${c.id}">${esc(c.name)} — ${esc(c.phone||"")}</option>`).join("")}</select></div>
- <div class="field"><label>Customer Name *</label><input id="billName" required placeholder="Customer name" autocomplete="name"></div>
+ <div class="field"><label>Customer Name *</label><input id="billName" placeholder="Customer name" autocomplete="name"></div>
  <div class="field"><label>Mobile Number</label><input id="billPhone" inputmode="tel" placeholder="Mobile number" autocomplete="tel"></div>
  </div>
  <details class="bill-expand"><summary>Address <span>Optional</span></summary><div class="field" style="margin:10px 0 2px"><label>Address</label><input id="billAddress" placeholder="Village / town"></div></details>
@@ -982,7 +982,7 @@ function viewBilling(){
  <div class="bill-sticky">
  <div class="invoice-preview bill-summary-card" id="billSummary"></div>
  <div class="card bill-action-card"><div class="actions bill-actions">
- <button class="btn gold bill-save">Save Bill</button>
+ <button type="submit" formnovalidate class="btn gold bill-save">Save Bill</button>
  <div class="bill-actions-row"><button type="button" class="btn navy" id="previewBill">Preview Invoice</button>
  <button type="button" class="btn" id="downloadBill">Download Invoice</button></div>
  <button type="button" class="btn whatsapp bill-wa" id="waBill">WhatsApp Bill</button>
@@ -1014,7 +1014,7 @@ function viewBilling(){
   <div class="form bill-form bill-item-form">
   <div class="field"><label>Product Category</label><select data-r="${idx}" data-k="category">
    ${[["gold","Gold Jewellery"],["silver","Silver"],["bartan","Bartan"],["other","Other"]].map(c=>`<option value="${c[0]}" ${r.category===c[0]?"selected":""}>${c[1]}</option>`).join("")}</select></div>
-  <div class="field span2"><label>Product Name *</label><input data-r="${idx}" data-k="description" value="${esc(r.description)}" required placeholder="e.g. Gold necklace"></div>
+  <div class="field span2"><label>Product Name *</label><input data-r="${idx}" data-k="description" value="${esc(r.description)}" placeholder="e.g. Gold necklace"></div>
   <div class="field"><label>Quantity *</label><input data-r="${idx}" data-k="qty" type="number" step="0.001" min="0" value="${r.qty}"></div>
   ${isMetal(r)?`<div class="field"><label>Weight (grams) *</label><input data-r="${idx}" data-k="weight" type="number" step="0.001" min="0" value="${esc(r.weight)}" placeholder="0.000"></div>
   <div class="field"><label>Purity</label><select data-r="${idx}" data-k="purity">${purityOptions(r).map(p=>`<option ${r.purity===p?"selected":""}>${p}</option>`).join("")}</select></div>
@@ -1023,7 +1023,7 @@ function viewBilling(){
   <div class="field"><label>Making Charges (₹)</label><input data-r="${idx}" data-k="making" type="number" step="0.01" min="0" value="${r.making||0}"></div>
   </div>
   <div class="bill-item-foot">
-  <label>HSN <input data-r="${idx}" data-k="hsn" value="${esc(r.hsn)}" required></label>
+  <label>HSN <input data-r="${idx}" data-k="hsn" value="${esc(r.hsn)}"></label>
   <label>GST <select data-r="${idx}" data-k="gst">${[0,3,5,12,18,28].map(g=>`<option ${Number(r.gst)===g?"selected":""}>${g}</option>`).join("")}</select>%</label>
   <span id="itemBreak${idx}">${breakText(r)}</span></div>
   </div>`}).join("");
@@ -1177,7 +1177,7 @@ function viewBilling(){
  $("#copyCustLink").onclick=async()=>{const sel=db.customers.find(x=>x.id===$("#billCustomer").value);
   if(!sel){toast("Select an existing customer, or save the bill first");return}
   await navigator.clipboard.writeText(customerLink(sel));toast("Customer link copied")};
- drawRows(); bindInvoiceActions();
+ drawRows(); bindInvoiceActions(); $("#billForm").noValidate=true;
  $("#billForm").onsubmit=e=>{e.preventDefault();const c=calc(),paid=paidNow();
   const errors=billErrors(c,paid);
   if(errors.length){if(pendingWhatsApp){pendingWhatsApp=null;toast("Bill not saved: "+errors[0])}notice="Error: "+errors.join(" ");renderAdmin();return}
