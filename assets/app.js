@@ -171,7 +171,7 @@ function renderHome(){
  <h1><span class="line"><span>Jewellery your</span></span><span class="line"><span>family will <em class="accent">trust</em></span></span><span class="line"><span><em class="accent">for generations</em></span></span></h1>
  <p class="lead">Hallmarked gold and silver jewellery, daily-use and wedding utensils, old-gold exchange guidance, girvi and gold savings scheme — all under one roof at Jaynagar Road.</p>
  <div class="hero-actions"><a class="btn whatsapp" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, I want to enquire about jewellery at Kanhaiya Jewellers.")}">WhatsApp Enquiry</a>
- <a class="btn navy" href="#visit">Book Appointment</a><a class="btn" href="#collections">View Collections</a>${myAccountLink("btn")}</div>
+ <a class="btn" href="#collections">View Collections</a>${myAccountLink("btn")}</div>
  <div class="stats"><div><b>22K</b><span>Hallmarked gold</span></div><div><b>GST</b><span>Transparent billing</span></div><div><b>Silver</b><span>&amp; bartan</span></div><div><b>Khata</b><span>Private link</span></div></div></div>
  <div class="arch-wrap"><div class="arch"><div class="arch-fallback">KJ</div></div>
  <div class="float-card rate"><div class="fc-label">Today's Gold Rate · 22K</div><div class="fc-value">${inr(r.k22)}/g</div></div>
