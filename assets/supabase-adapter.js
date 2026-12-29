@@ -1,58 +1,156 @@
-// Production Supabase access pattern — scoped/light queries ONLY.
-// Written after the Store Issue egress incident (5-minute polling fetching
-// 17.7 MB per hit = ~95% of 1.485 GB/day). Rules that must never be broken:
-//   1. NO polling, NO realtime subscriptions. Refresh only on user action.
-//   2. Every list: needed columns only + .limit(50) or .range() pagination.
-//   3. Never fetch full history on page load. Date-range / one-customer only.
-//   4. Never select photo blobs/base64. Photos live in Supabase Storage;
-//      lists use thumbnail URL, original loads only on click.
-//   5. Customer link page: Edge Function only, returns ONE customer, capped.
-// Largest single response by design: ~50 rows x ~300 bytes = ~15 KB.
-//
-// Example queries (with @supabase/supabase-js client `sb`):
-//   // Public showroom rates (one tiny row):
-//   sb.from('public_rates').select('rate_24k,rate_22k,rate_18k,rate_silver,rate_updated_at').single()
-//   // Dashboard: today only, needed columns:
-//   sb.from('invoices').select('id,invoice_no,customer_name,grand_total,amount_paid,created_at')
-//     .gte('created_at', startOfTodayIST).is('deleted_at', null)
-//     .order('created_at',{ascending:false}).limit(50)
-//   // Dashboard KPIs: use count/head or a small aggregate RPC, never pull rows to sum in browser.
-//   // Billing customer picker: search-as-you-type, max 20:
-//   sb.from('customers').select('id,name,phone').ilike('name', '%'+q+'%')
-//     .is('deleted_at', null).limit(20)
-//   // Stock list: paginated, thumbnail URL only (no original, no blob):
-//   sb.from('stock_items').select('id,sku,name,category,purity,hsn,qty,rate,gst_percent,photo_thumb_url')
-//     .is('deleted_at', null).order('created_at',{ascending:false}).range(from, from+49)
-//   // Khata list: paginated; balance from aggregate RPC/view, not full invoice history.
-//   // One customer khata: capped latest 50:
-//   sb.from('invoices').select('invoice_no,grand_total,amount_paid,created_at')
-//     .eq('customer_id', customerId).is('deleted_at', null)
-//     .order('created_at',{ascending:false}).limit(50)
-//   // Alerts (manual open only, never on a timer): due within 7 days / low stock only:
-//   sb.from('gold_schemes').select('customer_name,monthly_amount,next_due_date')
-//     .eq('status','active').lte('next_due_date', in7Days).limit(50)
-//   sb.from('stock_items').select('name,qty').lte('qty',2).is('deleted_at',null).limit(50)
-//   // Reports: explicit date range chosen by owner, exported server-side or
-//   // paginated; default view = current month summary aggregate only.
-//
-// Photos (Supabase Storage bucket `product-photos`):
-//   - Compress in browser BEFORE upload: original <= ~100 KB (max 1200px),
-//     thumbnail <= ~25 KB (max 400px). See compressPhoto() in app.js.
-//   - Upload with cacheControl: '31536000' so browsers/CDN cache for 1 year;
-//     file names must be unique per upload (uuid) since cached files are immutable.
-//   - Showroom/collections: thumbnails only. Original only on click/zoom.
-//
-// Customer unique link: Edge Function `customer-account` with the token;
-// returns only that customer, latest 50 bills + 50 payments, rate-limited.
-// Never query customers/invoices as anon from the browser.
-//
-// Backup: nightly export must be gzip-compressed JSON (see Reports backup).
-// Year-1 full backup ~8 MB raw -> ~1 MB gzipped; nightly = ~30 MB/month egress.
-// Prefer weekly full + daily changes-only if data grows; retention 30 days.
-window.KJ_SUPABASE_ADAPTER = {
-  scopedQueriesOnly: true,
-  polling: false,
-  realtime: false,
-  pageSize: 50,
-  maxSingleResponseKB: 15
-};
+/* Kanhaiya Jewellers — live Supabase data layer (PostgREST + Auth via fetch).
+   Egress rules (Store Issue lesson — never weaken):
+   1. NO polling, NO realtime. Refresh only on user action.
+   2. Every list: needed columns only + limit(50) cap enforced here.
+   3. Never fetch full history on load; aggregates come from summary views.
+   4. No photo blobs/base64 in rows; Storage thumbnails, original on click.
+   5. Customer link goes through the customer-account Edge Function only.
+   Largest single response by design: ~50 rows x ~300 bytes = ~15 KB. */
+(function () {
+  "use strict";
+  const CFG = window.KJ_CONFIG || {};
+  const SB = CFG.supabase || {};
+  const PAGE = (CFG.limits && CFG.limits.pageSize) || 50;
+  const SESSION_KEY = "kj_sb_session";
+
+  function session() {
+    try { return JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); } catch (e) { return null; }
+  }
+  function setSession(s) {
+    if (s) localStorage.setItem(SESSION_KEY, JSON.stringify(s));
+    else localStorage.removeItem(SESSION_KEY);
+  }
+  function headers(extra) {
+    const s = session();
+    return Object.assign({
+      apikey: SB.anonKey,
+      Authorization: "Bearer " + (s && s.access_token ? s.access_token : SB.anonKey),
+      "Content-Type": "application/json"
+    }, extra || {});
+  }
+  async function req(path, opts) {
+    const res = await fetch(SB.url + path, Object.assign({ headers: headers(opts && opts.headers) }, opts || {}));
+    const text = await res.text();
+    let body = null;
+    try { body = text ? JSON.parse(text) : null; } catch (e) { body = text; }
+    if (!res.ok) {
+      const msg = (body && (body.message || body.msg || body.error_description || body.error)) || ("Request failed (" + res.status + ")");
+      const err = new Error(msg); err.status = res.status; throw err;
+    }
+    return body;
+  }
+  // Build a capped PostgREST query. limit is clamped to PAGE — callers cannot
+  // accidentally pull a full table.
+  function query(table, params) {
+    const p = new URLSearchParams();
+    Object.keys(params || {}).forEach(k => { if (params[k] !== undefined && params[k] !== null) p.set(k, params[k]); });
+    const lim = Math.min(Number(p.get("limit") || PAGE), PAGE);
+    p.set("limit", String(lim));
+    return req("/rest/v1/" + table + "?" + p.toString());
+  }
+  function insert(table, row) {
+    return req("/rest/v1/" + table, {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify(row)
+    }).then(r => (Array.isArray(r) ? r[0] : r));
+  }
+  function update(table, id, patch) {
+    return req("/rest/v1/" + table + "?id=eq." + encodeURIComponent(id), {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify(patch)
+    }).then(r => (Array.isArray(r) ? r[0] : r));
+  }
+
+  window.KJ_API = {
+    enabled: !!(SB.enabled && SB.url && SB.anonKey),
+    pageSize: PAGE,
+    session,
+    async signIn(email, password) {
+      const body = await req("/auth/v1/token?grant_type=password", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + SB.anonKey },
+        body: JSON.stringify({ email, password })
+      });
+      setSession({
+        access_token: body.access_token,
+        refresh_token: body.refresh_token,
+        expires_at: body.expires_at,
+        user: body.user ? { id: body.user.id, email: body.user.email } : null
+      });
+      return body.user;
+    },
+    async signOut() {
+      try { await req("/auth/v1/logout", { method: "POST" }); } catch (e) { /* local clear still applies */ }
+      setSession(null);
+    },
+    async refreshIfNeeded() {
+      const s = session();
+      if (!s || !s.refresh_token) return null;
+      if (s.expires_at && s.expires_at * 1000 > Date.now() + 60000) return s;
+      const body = await req("/auth/v1/token?grant_type=refresh_token", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + SB.anonKey },
+        body: JSON.stringify({ refresh_token: s.refresh_token })
+      });
+      setSession({
+        access_token: body.access_token,
+        refresh_token: body.refresh_token,
+        expires_at: body.expires_at,
+        user: body.user ? { id: body.user.id, email: body.user.email } : s.user
+      });
+      return session();
+    },
+    myProfile() {
+      const s = session();
+      if (!s || !s.user) return Promise.resolve(null);
+      return query("profiles", { select: "id,full_name,role", id: "eq." + s.user.id, limit: 1 })
+        .then(r => (r && r[0]) || null);
+    },
+    publicRates() {
+      return query("public_rates", {
+        select: "shop_name,address,whatsapp,mobile2,rate_24k,rate_22k,rate_18k,rate_silver,rate_updated_at",
+        limit: 1
+      }).then(r => (r && r[0]) || null);
+    },
+    list: query,
+    insert,
+    update,
+    softDelete(table, id) { return update(table, id, { deleted_at: new Date().toISOString() }); },
+    restore(table, id) { return update(table, id, { deleted_at: null }); },
+    audit(action, entity, entityId, detail) {
+      const s = session();
+      if (!s || !s.user) return Promise.resolve();
+      return insert("audit_log", {
+        actor: s.user.id, action, entity,
+        entity_id: entityId ? String(entityId) : null,
+        detail: detail ? { note: String(detail) } : null
+      }).catch(() => { /* audit must never block billing */ });
+    },
+    customerAccount(token) {
+      return req("/functions/v1/customer-account", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + SB.anonKey },
+        body: JSON.stringify({ token })
+      });
+    },
+    // Owner-initiated backup export: sequential 50-row pages, needed tables.
+    // Runs only on button click — never on a timer.
+    async exportTable(table, select) {
+      const rows = [];
+      for (let from = 0; ; from += PAGE) {
+        const page = await query(table, {
+          select, order: "created_at.asc",
+          offset: from, limit: PAGE
+        });
+        rows.push.apply(rows, page || []);
+        if (!page || page.length < PAGE) break;
+        if (rows.length > 20000) break; // safety stop; split export beyond this
+      }
+      return rows;
+    }
+  };
+  // Back-compat marker for guardrail checks.
+  window.KJ_SUPABASE_ADAPTER = { scopedQueriesOnly: true, polling: false, realtime: false, pageSize: PAGE, maxSingleResponseKB: 15 };
+})();

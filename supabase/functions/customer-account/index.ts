@@ -1,0 +1,353 @@
+// Kanhaiya Jewellers — customer unique-link lookup (Supabase Edge Function).
+//
+// Accepts a customer's long public_token (POST JSON { token } or GET ?token=),
+// looks it up server-side with the service-role key, and returns ONLY that one
+// customer's account summary. Customers/invoices are never opened to anon/RLS
+// for this; the token is the credential, so keep links private.
+//
+// Deploy note: callers should send the anon/publishable key in the apikey /
+// Authorization headers (standard supabase-js functions.invoke does this), or
+// deploy with --no-verify-jwt if the public page calls it bare. The
+// SUPABASE_SERVICE_ROLE_KEY is auto-provided to Edge Functions and must never
+// be exposed to the browser.
+
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const corsHeaders: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+};
+
+const MIN_TOKEN_LENGTH = 32;
+const RATE_LIMIT_MAX = 30; // requests per window, per IP + token
+const RATE_LIMIT_WINDOW_MS = 60_000; // 1 minute
+const LIST_LIMIT = 50; // latest invoices / payments / girvi / schemes
+const TOTALS_LIMIT = 1000; // rows summed for totals (single numeric column)
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function jsonResponse(
+  body: unknown,
+  status = 200,
+  extraHeaders: Record<string, string> = {},
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      ...corsHeaders,
+      ...extraHeaders,
+      "Content-Type": "application/json",
+      // Private account data: never let a browser/proxy cache it.
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+/** Postgres numeric can arrive as number or string; normalise to number|null. */
+function toNumber(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function clientIp(req: Request): string {
+  const forwarded = req.headers.get("x-forwarded-for");
+  if (forwarded) return forwarded.split(",")[0].trim();
+  return (
+    req.headers.get("cf-connecting-ip") ??
+    req.headers.get("x-real-ip") ??
+    "unknown"
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Rate limiting (in-memory, per IP + token).
+// Best-effort only: state is per function instance and resets on cold start,
+// which is fine as a brake on token-guessing / scraping, not a hard quota.
+// ---------------------------------------------------------------------------
+
+const rateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
+
+async function rateLimitKey(ip: string, token: string): Promise<string> {
+  // Hash so raw tokens are not retained as map keys in memory.
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`${ip}:${token}`),
+  );
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .slice(0, 32);
+}
+
+/** Returns seconds to wait if the caller is over the limit, else null. */
+async function checkRateLimit(
+  ip: string,
+  token: string,
+): Promise<number | null> {
+  const now = Date.now();
+
+  // Opportunistic cleanup so the map cannot grow without bound.
+  if (rateLimitBuckets.size > 5000) {
+    for (const [key, bucket] of rateLimitBuckets) {
+      if (bucket.resetAt <= now) rateLimitBuckets.delete(key);
+    }
+  }
+
+  const key = await rateLimitKey(ip, token);
+  const bucket = rateLimitBuckets.get(key);
+
+  if (!bucket || bucket.resetAt <= now) {
+    rateLimitBuckets.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return null;
+  }
+
+  bucket.count += 1;
+  if (bucket.count > RATE_LIMIT_MAX) {
+    return Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Handler
+// ---------------------------------------------------------------------------
+
+Deno.serve(async (req: Request): Promise<Response> => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+
+  if (req.method !== "GET" && req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed" }, 405);
+  }
+
+  // --- Extract token: POST { token } or GET ?token= -----------------------
+  let token: unknown = null;
+  if (req.method === "GET") {
+    token = new URL(req.url).searchParams.get("token");
+  } else {
+    try {
+      const body = await req.json();
+      token = body?.token;
+    } catch {
+      return jsonResponse({ error: "Invalid request" }, 400);
+    }
+  }
+
+  if (typeof token !== "string" || token.trim().length < MIN_TOKEN_LENGTH) {
+    return jsonResponse({ error: "Invalid request" }, 400);
+  }
+  token = token.trim();
+
+  // --- Rate limit -----------------------------------------------------------
+  const retryAfter = await checkRateLimit(clientIp(req), token);
+  if (retryAfter !== null) {
+    return jsonResponse({ error: "Too many requests" }, 429, {
+      "Retry-After": String(retryAfter),
+    });
+  }
+
+  // --- Service-role client (server-side only) -------------------------------
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !serviceRoleKey) {
+    console.error("customer-account: missing SUPABASE_URL / SERVICE_ROLE_KEY");
+    return jsonResponse({ error: "Server error" }, 500);
+  }
+
+  const supabase = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  // --- Look up the customer by token ---------------------------------------
+  const { data: customer, error: customerError } = await supabase
+    .from("customers")
+    .select("id,name,phone,address")
+    .eq("public_token", token)
+    .is("deleted_at", null)
+    .maybeSingle();
+
+  if (customerError) {
+    console.error("customer-account: customer lookup failed", customerError);
+    return jsonResponse({ error: "Server error" }, 500);
+  }
+
+  // Generic 404: same response whether the token is unknown or the customer
+  // was deleted — no enumeration hints.
+  if (!customer) {
+    return jsonResponse({ error: "Not found" }, 404);
+  }
+
+  const customerId = customer.id;
+
+  // --- Scoped reads for this customer only (all capped) ---------------------
+  const [
+    invoicesResult,
+    paymentsResult,
+    girviResult,
+    schemesResult,
+    purchaseTotalsResult,
+    paymentTotalsResult,
+  ] = await Promise.all([
+    // Latest invoices. Drafts are internal and never shown; cancelled ones
+    // are included (with status) so the customer can see they were cancelled.
+    supabase
+      .from("invoices")
+      .select("id,invoice_no,created_at,grand_total,amount_paid,status")
+      .eq("customer_id", customerId)
+      .is("deleted_at", null)
+      .in("status", ["issued", "cancelled"])
+      .order("created_at", { ascending: false })
+      .limit(LIST_LIMIT),
+    supabase
+      .from("payments")
+      .select("amount,mode,note,created_at,invoice_id")
+      .eq("customer_id", customerId)
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false })
+      .limit(LIST_LIMIT),
+    supabase
+      .from("girvi")
+      .select(
+        "item_description,weight_grams,loan_amount,interest_percent_monthly,due_date,status",
+      )
+      .eq("customer_id", customerId)
+      .eq("status", "active")
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false })
+      .limit(LIST_LIMIT),
+    supabase
+      .from("gold_schemes")
+      .select("monthly_amount,months_total,months_paid,next_due_date,status")
+      .eq("customer_id", customerId)
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false })
+      .limit(LIST_LIMIT),
+    // Totals: single numeric column each, summed here (egress-light).
+    supabase
+      .from("invoices")
+      .select("grand_total")
+      .eq("customer_id", customerId)
+      .eq("status", "issued")
+      .is("deleted_at", null)
+      .limit(TOTALS_LIMIT),
+    supabase
+      .from("payments")
+      .select("amount")
+      .eq("customer_id", customerId)
+      .is("deleted_at", null)
+      .limit(TOTALS_LIMIT),
+  ]);
+
+  const queryError =
+    invoicesResult.error ??
+    paymentsResult.error ??
+    girviResult.error ??
+    schemesResult.error ??
+    purchaseTotalsResult.error ??
+    paymentTotalsResult.error;
+  if (queryError) {
+    console.error("customer-account: account query failed", queryError);
+    return jsonResponse({ error: "Server error" }, 500);
+  }
+
+  const invoiceRows = invoicesResult.data ?? [];
+
+  // --- Line items for just those invoices -----------------------------------
+  const itemsByInvoiceId = new Map<
+    string,
+    { description: string; qty: number | null; rate: number | null; amount: number | null }[]
+  >();
+
+  if (invoiceRows.length > 0) {
+    const { data: itemRows, error: itemsError } = await supabase
+      .from("invoice_items")
+      .select("invoice_id,description,qty,rate,amount")
+      .in(
+        "invoice_id",
+        invoiceRows.map((inv) => inv.id),
+      );
+
+    if (itemsError) {
+      console.error("customer-account: invoice items query failed", itemsError);
+      return jsonResponse({ error: "Server error" }, 500);
+    }
+
+    for (const item of itemRows ?? []) {
+      const list = itemsByInvoiceId.get(item.invoice_id) ?? [];
+      list.push({
+        description: item.description,
+        qty: toNumber(item.qty),
+        rate: toNumber(item.rate),
+        amount: toNumber(item.amount),
+      });
+      itemsByInvoiceId.set(item.invoice_id, list);
+    }
+  }
+
+  // --- Totals / balance -------------------------------------------------------
+  const totalPurchases = round2(
+    (purchaseTotalsResult.data ?? []).reduce(
+      (sum, row) => sum + (toNumber(row.grand_total) ?? 0),
+      0,
+    ),
+  );
+  const totalPaid = round2(
+    (paymentTotalsResult.data ?? []).reduce(
+      (sum, row) => sum + (toNumber(row.amount) ?? 0),
+      0,
+    ),
+  );
+  const balance = round2(totalPurchases - totalPaid);
+
+  // --- Response: only this customer, only the fields below ------------------
+  return jsonResponse({
+    customer: {
+      name: customer.name,
+      phone: customer.phone,
+      address: customer.address,
+    },
+    balance,
+    totalPurchases,
+    totalPaid,
+    invoices: invoiceRows.map((inv) => ({
+      invoice_no: inv.invoice_no,
+      created_at: inv.created_at,
+      grand_total: toNumber(inv.grand_total),
+      amount_paid: toNumber(inv.amount_paid),
+      status: inv.status,
+      items: itemsByInvoiceId.get(inv.id) ?? [],
+    })),
+    payments: (paymentsResult.data ?? []).map((pay) => ({
+      amount: toNumber(pay.amount),
+      mode: pay.mode,
+      note: pay.note,
+      created_at: pay.created_at,
+      invoice_id: pay.invoice_id,
+    })),
+    girvi: (girviResult.data ?? []).map((g) => ({
+      item_description: g.item_description,
+      weight_grams: toNumber(g.weight_grams),
+      loan_amount: toNumber(g.loan_amount),
+      interest_percent_monthly: toNumber(g.interest_percent_monthly),
+      due_date: g.due_date,
+      status: g.status,
+    })),
+    schemes: (schemesResult.data ?? []).map((s) => ({
+      monthly_amount: toNumber(s.monthly_amount),
+      months_total: toNumber(s.months_total),
+      months_paid: toNumber(s.months_paid),
+      next_due_date: s.next_due_date,
+      status: s.status,
+    })),
+  });
+});

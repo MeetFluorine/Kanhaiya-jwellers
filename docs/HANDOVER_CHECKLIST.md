@@ -17,3 +17,14 @@ Before final handover, test and tick every item with the client:
 - [ ] Written clarity: data is client's, code is developer's, maintenance terms,
       WhatsApp API (if chosen) is paid per message by client
 - [ ] 15-minute staff training: make bill, receive khata payment, send WhatsApp bill
+
+## Live setup checklist (29 Dec 2026)
+- [x] Supabase project created in client account (kanhaiya-jewellers, Mumbai), schema applied
+- [x] Site wired to live Supabase, demo mode off (`?demo=1` only)
+- [ ] Run `database/02_rls_policies.sql` in SQL Editor (confirm ref hgpyuuvcokqksetnyntw)
+- [ ] Create owner Auth user + owner profiles row; final password set with client
+- [ ] Deploy `customer-account` Edge Function; test a real customer link
+- [ ] Owner sets today's rates; showroom ticker verified
+- [ ] Test bill end-to-end on live DB (create → print → WhatsApp → khata → soft-delete test data)
+- [ ] Domain connect (last step, chandan's decision)
+- [ ] Logo/photos/timing, opening stock + khata import, Drive backup authorisation

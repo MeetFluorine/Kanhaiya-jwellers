@@ -50,17 +50,63 @@ const seed={
  orders:[{id:"o1",customerId:"c3",customerName:"Ramesh Kumar",phone:"9876543212",item:"Silver payal repair",advance:500,estimate:1500,due:today(),status:"ready",deleted:false}],
  audit:[], offlineQueue:[], invoiceSeq:1002
 };
+const DEMO = CFG.demoMode || new URLSearchParams(location.search).get("demo")==="1";
+const LIVE = !DEMO && window.KJ_API && window.KJ_API.enabled;
+const emptyDb=()=>({rates:{k24:0,k22:0,k18:0,silver:0,updated:"—"},customers:[],stock:[],invoices:[],payments:[],girvi:[],schemes:[],karigar:[],orders:[],audit:[],offlineQueue:[],invoiceSeq:1001,khata:{},totals:null});
 let db;
-try{db=JSON.parse(localStorage.getItem("kj_db_v1"))||structuredClone(seed)}catch(e){db=structuredClone(seed)}
-let session=JSON.parse(sessionStorage.getItem("kj_session")||"null");
+if(LIVE){db=emptyDb();try{db.offlineQueue=JSON.parse(localStorage.getItem("kj_offline_queue")||"[]")}catch(e){}}
+else{try{db=JSON.parse(localStorage.getItem("kj_db_v1"))||structuredClone(seed)}catch(e){db=structuredClone(seed)}}
+let session=LIVE?null:JSON.parse(sessionStorage.getItem("kj_session")||"null");
+let adminLoaded=false, adminLoading=false;
 let adminTab="dashboard", notice="";
-function save(){localStorage.setItem("kj_db_v1",JSON.stringify(db))}
-function audit(action,entity,id,detail){db.audit.unshift({at:new Date().toISOString(),by:session?session.name:"public",action,entity,id,detail:detail||""});db.audit=db.audit.slice(0,300);save()}
+function save(){if(LIVE){localStorage.setItem("kj_offline_queue",JSON.stringify(db.offlineQueue));return}localStorage.setItem("kj_db_v1",JSON.stringify(db))}
+function audit(action,entity,id,detail){if(LIVE){window.KJ_API.audit(action,entity,id,detail);return}db.audit.unshift({at:new Date().toISOString(),by:session?session.name:"public",action,entity,id,detail:detail||""});db.audit=db.audit.slice(0,300);save()}
 function customerBalance(cid){
+ if(LIVE&&db.khata[cid])return Math.max(0,db.khata[cid].totalPurchases-db.khata[cid].totalPaid);
  const inv=db.invoices.filter(i=>i.customerId===cid&&!i.deleted&&i.status==="issued").reduce((a,i)=>a+i.total,0);
  const pay=db.payments.filter(p=>p.customerId===cid).reduce((a,p)=>a+p.amount,0);
  return Math.max(0,inv-pay);
 }
+// ---- Live data loading: capped 50-row scoped queries only, on user action ----
+const num=v=>Number(v||0);
+async function loadAdminData(){
+ const api=window.KJ_API, L=LIM.pageSize;
+ const [customers,stock,invoices,payments,girvi,schemes,karigar,orders,khata,totals,auditRows,settings]=await Promise.all([
+  api.list("customers",{select:"id,name,phone,address,public_token,deleted_at",order:"created_at.desc",limit:L}),
+  api.list("stock_items",{select:"id,sku,name,category,purity,huid,hsn,weight_grams,qty,rate,gst_percent,photo_thumb_url,deleted_at",order:"created_at.desc",limit:L}),
+  api.list("invoices",{select:"id,invoice_no,customer_id,customer_name,customer_phone,customer_address,taxable_amount,cgst_amount,sgst_amount,round_off,grand_total,amount_paid,payment_mode,status,created_at,deleted_at",order:"created_at.desc",limit:L}),
+  api.list("payments",{select:"id,customer_id,invoice_id,amount,mode,note,created_at,deleted_at",order:"created_at.desc",limit:L}),
+  api.list("girvi",{select:"id,customer_id,customer_name,item_description,weight_grams,loan_amount,interest_percent_monthly,due_date,status,deleted_at",order:"created_at.desc",limit:L}),
+  api.list("gold_schemes",{select:"id,customer_id,customer_name,monthly_amount,months_total,months_paid,next_due_date,status,deleted_at",order:"created_at.desc",limit:L}),
+  api.list("karigar_jobs",{select:"id,karigar_name,work_description,weight_given_grams,weight_received_grams,making_amount,due_date,status,deleted_at",order:"created_at.desc",limit:L}),
+  api.list("orders_repairs",{select:"id,customer_id,customer_name,phone,item_description,advance_amount,estimated_amount,due_date,status,deleted_at",order:"created_at.desc",limit:L}),
+  api.list("customer_khata_summary",{select:"customer_id,total_purchases,total_paid",limit:L}),
+  api.list("shop_totals",{select:"invoice_count,total_sales,gst_collected",limit:1}),
+  api.list("audit_log",{select:"id,action,entity,entity_id,detail,created_at",order:"created_at.desc",limit:30}),
+  api.list("shop_settings",{select:"rate_24k,rate_22k,rate_18k,rate_silver,rate_updated_at",id:"eq.1",limit:1})
+ ]);
+ const invIds=invoices.map(i=>i.id);
+ const items=invIds.length?await api.list("invoice_items",{select:"invoice_id,stock_item_id,description,hsn,qty,rate,weight_grams,purity,gst_percent,amount",invoice_id:"in.("+invIds.join(",")+")",limit:L}):[];
+ const itemsBy={};items.forEach(x=>{(itemsBy[x.invoice_id]=itemsBy[x.invoice_id]||[]).push({stockId:x.stock_item_id||"",description:x.description,hsn:x.hsn,qty:num(x.qty),rate:num(x.rate),gst:num(x.gst_percent),weight:x.weight_grams||"",purity:x.purity||"",amount:num(x.amount)})});
+ const invNo={};invoices.forEach(i=>invNo[i.id]=i.invoice_no);
+ db.customers=customers.map(c=>({id:c.id,name:c.name,phone:c.phone||"",address:c.address||"",token:c.public_token,deleted:!!c.deleted_at}));
+ db.stock=stock.map(x=>({id:x.id,sku:x.sku||"",name:x.name,category:x.category,purity:x.purity||"",huid:x.huid||"",hsn:x.hsn,weight:num(x.weight_grams),qty:num(x.qty),rate:num(x.rate),gst:num(x.gst_percent),thumb:x.photo_thumb_url||"",deleted:!!x.deleted_at}));
+ db.invoices=invoices.map(i=>({id:i.id,no:i.invoice_no,date:String(i.created_at).slice(0,10),customerId:i.customer_id,customerName:i.customer_name,phone:i.customer_phone||"",address:i.customer_address||"",items:itemsBy[i.id]||[],taxable:num(i.taxable_amount),cgst:num(i.cgst_amount),sgst:num(i.sgst_amount),round:num(i.round_off),total:num(i.grand_total),paid:num(i.amount_paid),paymentMode:i.payment_mode||"",status:i.status,deleted:!!i.deleted_at})).reverse();
+ db.payments=payments.filter(x=>!x.deleted_at).map(x=>({id:x.id,customerId:x.customer_id,invoiceNo:invNo[x.invoice_id]||"Khata payment",amount:num(x.amount),mode:x.mode||"",date:String(x.created_at).slice(0,10),note:x.note||""})).reverse();
+ db.girvi=girvi.map(g=>({id:g.id,customerId:g.customer_id,customerName:g.customer_name,item:g.item_description,weight:num(g.weight_grams),loan:num(g.loan_amount),interest:num(g.interest_percent_monthly),due:g.due_date||"",status:g.status,deleted:!!g.deleted_at}));
+ db.schemes=schemes.map(x=>({id:x.id,customerId:x.customer_id,customerName:x.customer_name,monthly:num(x.monthly_amount),totalMonths:x.months_total,paidMonths:x.months_paid,nextDue:x.next_due_date||"",status:x.status,deleted:!!x.deleted_at}));
+ db.karigar=karigar.map(x=>({id:x.id,name:x.karigar_name,work:x.work_description,weightGiven:num(x.weight_given_grams),weightReceived:num(x.weight_received_grams),amount:num(x.making_amount),due:x.due_date||"",status:x.status,deleted:!!x.deleted_at}));
+ db.orders=orders.map(x=>({id:x.id,customerId:x.customer_id,customerName:x.customer_name,phone:x.phone||"",item:x.item_description,advance:num(x.advance_amount),estimate:num(x.estimated_amount),due:x.due_date||"",status:x.status,deleted:!!x.deleted_at}));
+ db.khata={};khata.forEach(k=>db.khata[k.customer_id]={totalPurchases:num(k.total_purchases),totalPaid:num(k.total_paid)});
+ db.totals=totals&&totals[0]?{count:num(totals[0].invoice_count),sales:num(totals[0].total_sales),gst:num(totals[0].gst_collected)}:null;
+ db.audit=auditRows.map(a=>({at:a.created_at,by:"",action:a.action,entity:a.entity,id:a.entity_id||"",detail:(a.detail&&a.detail.note)||""}));
+ const st=settings&&settings[0];
+ if(st)db.rates={k24:num(st.rate_24k),k22:num(st.rate_22k),k18:num(st.rate_18k),silver:num(st.rate_silver),updated:st.rate_updated_at?String(st.rate_updated_at).slice(0,10):"—"};
+ const seqs=invoices.map(i=>parseInt(String(i.invoice_no).replace(/\D/g,""),10)).filter(Boolean);
+ db.invoiceSeq=seqs.length?Math.max.apply(null,seqs)+1:1001;
+ adminLoaded=true;
+}
+async function refreshAdmin(msg){try{await loadAdminData()}catch(e){notice="Error: Could not load latest data ("+e.message+")."}if(msg)notice=msg;renderAdmin()}
 function amountWords(n){
  n=Math.round(Number(n)||0); if(n===0)return "Zero Rupees Only";
  const ones=["","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten","Eleven","Twelve","Thirteen","Fourteen","Fifteen","Sixteen","Seventeen","Eighteen","Nineteen"];
@@ -75,7 +121,7 @@ function waLink(phone,text){const p=String(phone||"").replace(/\D/g,"");const fu
 function customerLink(c){return location.origin+location.pathname+"#/c/"+c.token}
 function logo(){return `<div class="logo" aria-label="KJ logo">KJ</div>`}
 function topbar(){return `<header class="topbar"><div class="topbar-inner"><a class="brand" href="#/">${logo()}<span><h1>${esc(SHOP.name)}</h1><p>${esc(SHOP.address)}</p></span></a>
-<nav class="nav"><a href="#rates">Today's Rates</a><a href="#collections">Collections</a><a href="#visit">Visit Shop</a><a href="#/c/${db.customers[0].token}">My Account</a><a class="btn small" href="#/admin">Admin Login</a></nav></div>
+<nav class="nav"><a href="#rates">Today's Rates</a><a href="#collections">Collections</a><a href="#visit">Visit Shop</a>${DEMO&&db.customers[0]?`<a href="#/c/${db.customers[0].token}">My Account</a>`:""}<a class="btn small" href="#/admin">Admin Login</a></nav></div>
 <div class="ticker"><div class="ticker-track">${tickerItems()}${tickerItems()}</div></div></header>`}
 function tickerItems(){const r=db.rates;return `<span>24K Gold <b>${inr(r.k24)}/g</b></span><span>22K Gold <b>${inr(r.k22)}/g</b></span><span>18K Gold <b>${inr(r.k18)}/g</b></span><span>Silver <b>${inr(r.silver)}/g</b></span><span>WhatsApp <b>${SHOP.whatsapp}</b></span>`}
 function footer(){return `<footer class="footer"><div class="footer-inner"><div><strong>${esc(SHOP.name)}</strong><br>${esc(SHOP.address)}<br>Owner: ${esc(SHOP.owner)}</div><div>WhatsApp: ${SHOP.whatsapp}<br>Mobile: ${SHOP.mobile2}<br>GSTIN: ${SHOP.gstin}</div></div></footer>`}
@@ -88,7 +134,7 @@ function renderHome(){
  <h2>Trust of Ladniya, shine for every occasion.</h2>
  <p>Hallmarked gold and silver jewellery, daily-use and wedding utensils, old-gold exchange guidance, girvi and gold savings scheme — all under one roof at Jaynagar Road.</p>
  <div class="hero-actions"><a class="btn whatsapp" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, I want to enquire about jewellery at Kanhaiya Jewellers.")}">WhatsApp Enquiry</a>
- <a class="btn secondary" href="#collections">View Collections</a><a class="btn gold" href="#/c/${db.customers[0].token}">My Account Demo</a></div></div>
+ <a class="btn secondary" href="#collections">View Collections</a>${DEMO&&db.customers[0]?`<a class="btn gold" href="#/c/${db.customers[0].token}">My Account Demo</a>`:""}</div></div>
  <div class="hero-card"><span class="badge">KJ</span><p class="big">Today's 22K Gold Rate</p><p style="font-size:42px;font-weight:900;color:var(--blue2);margin:8px 0">${inr(r.k22)}<small style="font-size:17px"> / gram</small></p>
  <p class="muted">Rate updated: ${esc(r.updated)}. Please confirm the final rate at the shop before purchase.</p>
  <p><strong>BIS Hallmark guidance</strong> • HUID on eligible gold jewellery<br><strong>Old gold exchange</strong> • Transparent weight and rate</p></div></section>
@@ -114,6 +160,7 @@ function renderHome(){
 }
 
 function renderCustomer(tokenValue){
+ if(LIVE){renderCustomerLive(tokenValue);return}
  const c=db.customers.find(x=>x.token===tokenValue&&!x.deleted);
  if(!c){$("#app").innerHTML=topbar()+`<main class="customer-wrap"><div class="notice error">This account link is not valid. Please ask the shop for a new link.</div></main>`+footer();return}
  const invAll=db.invoices.filter(i=>i.customerId===c.id&&!i.deleted);
@@ -138,16 +185,51 @@ function renderCustomer(tokenValue){
  </main>`+footer();
 }
 
+async function renderCustomerLive(tokenValue){
+ $("#app").innerHTML=topbar()+`<main class="customer-wrap"><div class="notice">Loading your account…</div></main>`+footer();
+ let data;
+ try{data=await window.KJ_API.customerAccount(tokenValue)}
+ catch(e){$("#app").innerHTML=topbar()+`<main class="customer-wrap"><div class="notice error">This account link is not valid. Please ask the shop for a new link.</div></main>`+footer();return}
+ const c=data.customer,inv=data.invoices||[],pays=data.payments||[],girvi=data.girvi||[],schemes=data.schemes||[];
+ $("#app").innerHTML=topbar()+`<main class="customer-wrap">
+ <p class="eyebrow">My Account</p><h2 style="font-family:Georgia,serif;color:var(--blue2);font-size:36px;margin:8px 0">Namaste, ${esc(c.name)}</h2>
+ <p class="muted">Your private account with ${esc(SHOP.name)}. Do not share this link with anyone.</p>
+ <div class="kpis"><div class="kpi"><div class="muted">Total Udhaar Balance</div><div class="v">${inr(data.balance)}</div></div>
+ <div class="kpi"><div class="muted">Total Purchases</div><div class="v">${inr(data.totalPurchases)}</div></div>
+ <div class="kpi"><div class="muted">Total Paid</div><div class="v">${inr(data.totalPaid)}</div></div></div>
+ <h3>Purchases (latest ${LIM.customerHistoryLimit})</h3><div class="table-wrap"><table><tr><th>Bill</th><th>Date</th><th>Items</th><th>Total</th><th>Paid on Bill</th></tr>
+ ${inv.map(i=>`<tr><td>${esc(i.invoice_no)}</td><td>${esc(String(i.created_at).slice(0,10))}</td><td>${(i.items||[]).map(x=>esc(x.description)).join(", ")}</td><td>${inr(i.grand_total)}</td><td>${inr(i.amount_paid)}</td></tr>`).join("")||'<tr><td colspan="5">No purchases yet.</td></tr>'}</table></div>
+ <h3>Payments (latest ${LIM.customerHistoryLimit})</h3><div class="table-wrap"><table><tr><th>Date</th><th>Mode</th><th>Amount</th></tr>
+ ${pays.map(p=>`<tr><td>${esc(String(p.created_at).slice(0,10))}</td><td>${esc(p.mode||"-")}</td><td>${inr(p.amount)}</td></tr>`).join("")||'<tr><td colspan="3">No payments yet.</td></tr>'}</table></div>
+ ${girvi.length?`<h3>Girvi</h3><div class="table-wrap"><table><tr><th>Item</th><th>Loan</th><th>Due</th><th>Status</th></tr>${girvi.map(g=>`<tr><td>${esc(g.item_description)}</td><td>${inr(g.loan_amount)}</td><td>${esc(g.due_date||"")}</td><td>${esc(g.status)}</td></tr>`).join("")}</table></div>`:""}
+ ${schemes.length?`<h3>Gold Scheme</h3><div class="table-wrap"><table><tr><th>Monthly</th><th>Paid</th><th>Next Due</th><th>Status</th></tr>${schemes.map(s=>`<tr><td>${inr(s.monthly_amount)}</td><td>${s.months_paid}/${s.months_total}</td><td>${esc(s.next_due_date||"")}</td><td>${esc(s.status)}</td></tr>`).join("")}</table></div>`:""}
+ <div class="toolbar"><a class="btn whatsapp" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, I am "+c.name+". I want to ask about my account balance.")}">Ask Shop on WhatsApp</a></div>
+ </main>`+footer();
+}
 const TABS=[["dashboard","Dashboard"],["billing","Billing"],["stock","Stock"],["customers","Customers / Khata"],["girvi","Girvi"],["scheme","Gold Scheme"],["karigar","Karigar"],["orders","Orders / Repair"],["alerts","Alerts & WhatsApp"],["reports","Reports"],["settings","Settings & Setup"]];
 function renderAdmin(){
+ if(LIVE&&!session&&window.KJ_API.session()&&!adminLoading){
+  adminLoading=true;$("#app").innerHTML=`<main class="login-wrap"><div class="notice">Loading…</div></main>`;
+  (async()=>{try{await window.KJ_API.refreshIfNeeded();const prof=await window.KJ_API.myProfile();
+   if(!prof)throw new Error("This login has no shop profile. Ask the owner to add your role.");
+   session={name:prof.full_name,role:prof.role};await loadAdminData()}
+   catch(e){await window.KJ_API.signOut();notice=e.message}
+   adminLoading=false;renderAdmin()})();
+  return;
+ }
  if(!session){
   $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="loginForm">${logo()}<h2 style="color:var(--blue2)">Admin Login</h2>
-  <p class="muted">Demo mode until client Supabase Auth is connected.<br>Owner demo: <b>owner</b> / <b>demo123</b><br>Staff demo: <b>staff</b> / <b>demo123</b></p>
+  <p class="muted">${LIVE?"Owner / staff login for "+esc(SHOP.name)+".":"Demo mode.<br>Owner demo: <b>owner</b> / <b>demo123</b><br>Staff demo: <b>staff</b> / <b>demo123</b>"}</p>
   ${notice?`<div class="notice error">${esc(notice)}</div>`:""}
-  <div class="form" style="grid-template-columns:1fr"><div class="field"><label>User ID</label><input name="user" required autocomplete="username"></div>
+  <div class="form" style="grid-template-columns:1fr"><div class="field"><label>${LIVE?"Email":"User ID"}</label><input name="user" required autocomplete="username" ${LIVE?'type="email"':""}></div>
   <div class="field"><label>Password</label><input name="pass" type="password" required autocomplete="current-password"></div></div>
   <div class="toolbar"><button class="btn">Login</button><a class="btn secondary" href="#/">Back to Shop</a></div></form></main>`;
-  $("#loginForm").onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);
+  $("#loginForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
+   if(LIVE){try{await window.KJ_API.signIn(String(f.get("user")).trim(),f.get("pass"));
+     const prof=await window.KJ_API.myProfile();
+     if(!prof){await window.KJ_API.signOut();throw new Error("This login has no shop profile. Ask the owner to add your role.")}
+     session={name:prof.full_name,role:prof.role};notice="";await loadAdminData();audit("login","admin",session.role);renderAdmin()}
+    catch(err){notice=err.message||"Login failed.";renderAdmin()}return}
    if(f.get("pass")!=="demo123"||!["owner","staff"].includes(f.get("user"))){notice="Wrong user ID or password.";renderAdmin();return}
    session={name:f.get("user")==="owner"?SHOP.owner:"Shop Staff",role:f.get("user")};sessionStorage.setItem("kj_session",JSON.stringify(session));notice="";audit("login","admin",session.role);renderAdmin()};
   return;
@@ -158,7 +240,7 @@ function renderAdmin(){
  <button id="logout">Logout</button><button onclick="location.hash='#/'">View Shop Site</button></aside>
  <main class="main">${notice?`<div class="notice ${notice.startsWith("Error")?"error":"success"}">${esc(notice)}</div>`:""}<div id="adminView"></div></main></div>`;
  $$("[data-tab]").forEach(b=>b.onclick=()=>{adminTab=b.dataset.tab;notice="";renderAdmin()});
- $("#logout").onclick=()=>{session=null;sessionStorage.removeItem("kj_session");renderAdmin()};
+ $("#logout").onclick=async()=>{if(LIVE)await window.KJ_API.signOut();session=null;adminLoaded=false;sessionStorage.removeItem("kj_session");renderAdmin()};
  views[adminTab]();
 }
 function head(title,sub){return `<h2>${title}</h2><p class="muted">${sub}</p>`}
@@ -202,6 +284,26 @@ function printInvoice(i){
  window.print();
 }
 
+async function pushInvoice(payload){
+ const api=window.KJ_API,inv=payload.invoice;let custId=inv.customerId;
+ if(payload.newCustomer){
+  const row=await api.insert("customers",{name:payload.newCustomer.name,phone:payload.newCustomer.phone||null,address:payload.newCustomer.address||null});
+  custId=row.id;
+ }
+ const saved=await api.insert("invoices",{invoice_no:inv.no,customer_id:custId,customer_name:inv.customerName,
+  customer_phone:inv.phone||null,customer_address:inv.address||null,taxable_amount:inv.taxable,cgst_amount:inv.cgst,
+  sgst_amount:inv.sgst,round_off:inv.round,grand_total:inv.total,amount_paid:inv.paid,payment_mode:inv.paymentMode,
+  status:"issued",client_offline_id:inv.offlineId,created_by:api.session()&&api.session().user?api.session().user.id:null});
+ for(const r of inv.items){
+  await api.insert("invoice_items",{invoice_id:saved.id,stock_item_id:r.stockId||null,description:r.description,
+   hsn:r.hsn,qty:r.qty,rate:r.rate,weight_grams:r.weight?Number(r.weight):null,purity:r.purity||null,
+   gst_percent:r.gst,amount:r.amount});
+  if(r.stockId){const st=db.stock.find(x=>x.id===r.stockId);if(st)await api.update("stock_items",r.stockId,{qty:st.qty})}
+ }
+ if(inv.paid>0)await api.insert("payments",{customer_id:custId,invoice_id:saved.id,amount:inv.paid,mode:inv.paymentMode,
+  note:"Paid at billing",created_by:api.session()&&api.session().user?api.session().user.id:null});
+ return saved;
+}
 let billRows=[{stockId:"",description:"",hsn:"7113",qty:1,rate:0,gst:3,weight:"",purity:""}];
 function viewBilling(){
  const cust=db.customers.filter(c=>!c.deleted), stock=db.stock.filter(s=>!s.deleted&&s.qty>0);
@@ -264,16 +366,28 @@ function viewBilling(){
   if(paid<0||paid>c.total)errors.push("Amount paid cannot be more than bill total.");
   if(errors.length){notice="Error: "+errors.join(" ");renderAdmin();return}
   let custId=$("#billCustomer").value;
-  if(!custId){const nc={id:uid("c"),name:$("#billName").value.trim(),phone:$("#billPhone").value.trim(),address:$("#billAddress").value.trim(),token:token(),deleted:false};db.customers.push(nc);custId=nc.id}
+  const newCust=!custId?{id:uid("c"),name:$("#billName").value.trim(),phone:$("#billPhone").value.trim(),address:$("#billAddress").value.trim(),token:token(),deleted:false}:null;
+  if(newCust){db.customers.push(newCust);custId=newCust.id}
   const inv={id:uid("inv"),no:"KJ-"+(db.invoiceSeq++),date:today(),customerId:custId,customerName:$("#billName").value.trim(),phone:$("#billPhone").value.trim(),address:$("#billAddress").value.trim(),
    items:c.items,taxable:c.taxable,cgst:c.cgst,sgst:c.sgst,round:c.round,total:c.total,paid,paymentMode:$("#billMode").value,status:"issued",deleted:false,offlineId:uid("off")};
   db.invoices.push(inv);
   if(paid>0)db.payments.push({id:uid("p"),customerId:custId,invoiceNo:inv.no,amount:paid,mode:inv.paymentMode,date:today(),note:"Paid at billing"});
   c.items.forEach(r=>{if(r.stockId){const s=db.stock.find(x=>x.id===r.stockId);if(s)s.qty=Math.max(0,s.qty-r.qty)}});
   const offline=$("#simulateOffline").checked||!navigator.onLine;
+  billRows=[{stockId:"",description:"",hsn:"7113",qty:1,rate:0,gst:3,weight:"",purity:""}];
+  if(LIVE){
+   const payload={invoice:inv,newCustomer:newCust};
+   if(offline){db.offlineQueue.push({type:"invoice",offlineId:inv.offlineId,payload,at:new Date().toISOString()});save();
+    notice=`Bill ${inv.no} saved offline (${inr(inv.total)}). It will sync from Reports when internet returns.`;renderAdmin();return}
+   notice="Saving bill…";renderAdmin();
+   pushInvoice(payload).then(async()=>{audit("create","invoice",inv.no,"saved");
+     await refreshAdmin(`Bill ${inv.no} saved (${inr(inv.total)}). Use Print A4 / WhatsApp from Recent Bills.`)})
+    .catch(err=>{db.offlineQueue.push({type:"invoice",offlineId:inv.offlineId,payload,at:new Date().toISOString()});save();
+     notice="Error: Bill could not reach the server ("+err.message+"). Saved in offline queue — sync from Reports.";renderAdmin()});
+   return;
+  }
   if(offline)db.offlineQueue.push({type:"invoice",id:inv.id,offlineId:inv.offlineId,at:new Date().toISOString()});
   audit("create","invoice",inv.no,offline?"saved offline, queued for sync":"saved");
-  billRows=[{stockId:"",description:"",hsn:"7113",qty:1,rate:0,gst:3,weight:"",purity:""}];
   notice=`Bill ${inv.no} saved (${inr(inv.total)}). ${offline?"Offline: queued for sync.":""} Use Print A4 / WhatsApp from Recent Bills.`;save();renderAdmin()};
 }
 
@@ -296,11 +410,17 @@ function viewStock(){
  <div class="table-wrap"><table><tr><th>SKU</th><th>Item</th><th>Category</th><th>Purity / HUID</th><th>Weight</th><th>Qty</th><th>Rate</th><th>Status</th><th>Action</th></tr>
  ${list.map(s=>`<tr data-search="${esc((s.name+" "+s.sku+" "+s.category).toLowerCase())}"><td>${esc(s.sku||"-")}</td><td>${esc(s.name)}</td><td>${esc(s.category)}</td><td>${esc(s.purity||"-")} ${esc(s.huid||"")}</td><td>${s.weight||"-"}</td><td>${s.qty} ${s.qty<=2&&!s.deleted?'<span class="badge warn">Low</span>':""}</td><td>${inr(s.rate)}</td><td>${s.deleted?'<span class="badge bad">Deleted</span>':'<span class="badge ok">Active</span>'}</td>
  <td>${s.deleted?`<button class="btn small secondary" data-restore="${s.id}">Restore</button>`:`<button class="btn small danger" data-softdel="${s.id}">Delete</button>`}</td></tr>`).join("")}</table></div>`;
- $("#stockForm").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+ $("#stockForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
   const item={id:uid("s"),...f,weight:Number(f.weight)||0,qty:Number(f.qty)||0,rate:Number(f.rate)||0,gst:Number(f.gst)||0,deleted:false};
+  if(LIVE){try{await window.KJ_API.insert("stock_items",{sku:item.sku||null,name:item.name,category:item.category,purity:item.purity||null,huid:item.huid||null,hsn:item.hsn||"7113",weight_grams:item.weight||null,qty:item.qty,rate:item.rate,gst_percent:item.gst});
+   audit("create","stock",item.name);await refreshAdmin("Stock item added.")}catch(err){notice="Error: "+err.message;renderAdmin()}return}
   db.stock.push(item);audit("create","stock",item.name);notice="Stock item added.";save();renderAdmin()};
- $$("[data-softdel]").forEach(b=>b.onclick=()=>{const s=db.stock.find(x=>x.id===b.dataset.softdel);s.deleted=true;audit("soft-delete","stock",s.name);notice="Item deleted. Restore is available.";save();renderAdmin()});
- $$("[data-restore]").forEach(b=>b.onclick=()=>{const s=db.stock.find(x=>x.id===b.dataset.restore);s.deleted=false;audit("restore","stock",s.name);notice="Item restored.";save();renderAdmin()});
+ $$("[data-softdel]").forEach(b=>b.onclick=async()=>{const s=db.stock.find(x=>x.id===b.dataset.softdel);
+  if(LIVE){try{await window.KJ_API.softDelete("stock_items",s.id);audit("soft-delete","stock",s.name);await refreshAdmin("Item deleted. Restore is available.")}catch(err){notice="Error: "+err.message;renderAdmin()}return}
+  s.deleted=true;audit("soft-delete","stock",s.name);notice="Item deleted. Restore is available.";save();renderAdmin()});
+ $$("[data-restore]").forEach(b=>b.onclick=async()=>{const s=db.stock.find(x=>x.id===b.dataset.restore);
+  if(LIVE){try{await window.KJ_API.restore("stock_items",s.id);audit("restore","stock",s.name);await refreshAdmin("Item restored.")}catch(err){notice="Error: "+err.message;renderAdmin()}return}
+  s.deleted=false;audit("restore","stock",s.name);notice="Item restored.";save();renderAdmin()});
  $("#stockSearch").oninput=e=>{const q=e.target.value.toLowerCase();$$("[data-search]").forEach(r=>r.style.display=r.dataset.search.includes(q)?"":"none")};
 }
 function viewCustomers(){
@@ -313,13 +433,18 @@ function viewCustomers(){
  ${list.map(c=>`<tr><td><strong>${esc(c.name)}</strong><br><span class="muted">${esc(c.address||"")}</span></td><td>${esc(c.phone||"-")}</td><td><strong>${inr(customerBalance(c.id))}</strong></td>
  <td><button class="btn small secondary" data-copy="${c.id}">Copy Link</button> <a class="btn small gold" href="#/c/${c.token}">Open</a><br><button class="btn small whatsapp" data-sendlink="${c.id}">Send on WhatsApp</button></td>
  <td><form data-pay="${c.id}" style="display:flex;gap:6px"><input name="amount" type="number" min="1" step="0.01" placeholder="₹" style="width:110px;padding:9px;border:1px solid #d0d5dd;border-radius:9px"><button class="btn small">Receive</button></form></td></tr>`).join("")}</table></div>`;
- $("#custForm").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+ $("#custForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+  if(LIVE){try{await window.KJ_API.insert("customers",{name:f.name,phone:f.phone||null,address:f.address||null});
+   audit("create","customer",f.name);await refreshAdmin("Customer added with private account link.")}catch(err){notice="Error: "+err.message;renderAdmin()}return}
   const c={id:uid("c"),...f,token:token(),deleted:false};db.customers.push(c);audit("create","customer",c.name);notice="Customer added with private account link.";save();renderAdmin()};
  $$("[data-copy]").forEach(b=>b.onclick=async()=>{const c=db.customers.find(x=>x.id===b.dataset.copy);await navigator.clipboard.writeText(customerLink(c));notice="Customer link copied.";renderAdmin()});
  $$("[data-sendlink]").forEach(b=>b.onclick=()=>{const c=db.customers.find(x=>x.id===b.dataset.sendlink);
   window.open(waLink(c.phone,`Namaste ${c.name}, your account with ${SHOP.name}: balance ${inr(customerBalance(c.id))}. View details: ${customerLink(c)}`)," _blank".trim())});
- $$("[data-pay]").forEach(f=>f.onsubmit=e=>{e.preventDefault();const amount=Number(new FormData(f).get("amount"));
+ $$("[data-pay]").forEach(f=>f.onsubmit=async e=>{e.preventDefault();const amount=Number(new FormData(f).get("amount"));
   if(!(amount>0)){notice="Error: Enter a valid payment amount.";renderAdmin();return}
+  if(LIVE){try{await window.KJ_API.insert("payments",{customer_id:f.dataset.pay,amount,mode:"cash/upi",note:"Khata received",
+    created_by:window.KJ_API.session()&&window.KJ_API.session().user?window.KJ_API.session().user.id:null});
+   audit("payment","customer",f.dataset.pay,inr(amount));await refreshAdmin("Payment received and khata updated.")}catch(err){notice="Error: "+err.message;renderAdmin()}return}
   db.payments.push({id:uid("p"),customerId:f.dataset.pay,invoiceNo:"Khata payment",amount,mode:"cash/upi",date:today(),note:"Khata received"});
   audit("payment","customer",f.dataset.pay,inr(amount));notice="Payment received and khata updated.";save();renderAdmin()});
 }
@@ -347,11 +472,21 @@ function viewSimple(kind){
  <div class="table-wrap" style="margin-top:18px"><table><tr>${cfg.cols.map(c=>`<th>${c[1]}</th>`).join("")}<th>Action</th></tr>
  ${list.map(r=>`<tr>${cfg.cols.map(c=>`<td>${c[2]?c[2](r[c[0]]):esc(r[c[0]]??"-")}</td>`).join("")}
  <td>${r.deleted?`<button class="btn small secondary" data-r="${r.id}">Restore</button>`:`<button class="btn small danger" data-d="${r.id}">Delete</button>`}</td></tr>`).join("")||`<tr><td colspan="${cfg.cols.length+1}">No records yet.</td></tr>`}</table></div>`;
- $("#simpleForm").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+ const LIVE_TABLE={girvi:"girvi",scheme:"gold_schemes",karigar:"karigar_jobs",orders:"orders_repairs"};
+ const toRow=f=>kind==="girvi"?{customer_name:f.customerName,item_description:f.item,weight_grams:f.weight||null,loan_amount:f.loan,interest_percent_monthly:f.interest||null,due_date:f.due||null,status:f.status}
+  :kind==="scheme"?{customer_name:f.customerName,monthly_amount:f.monthly,months_total:f.totalMonths,months_paid:f.paidMonths,next_due_date:f.nextDue||null,status:f.status}
+  :kind==="karigar"?{karigar_name:f.name,work_description:f.work,weight_given_grams:f.weightGiven||null,weight_received_grams:f.weightReceived||null,making_amount:f.amount||null,due_date:f.due||null,status:f.status}
+  :{customer_name:f.customerName,phone:f.phone||null,item_description:f.item,advance_amount:f.advance,estimated_amount:f.estimate||null,due_date:f.due||null,status:f.status};
+ $("#simpleForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
   cfg.fields.forEach(x=>{if(x[2]==="number")f[x[0]]=Number(f[x[0]])||0});
+  if(LIVE){try{await window.KJ_API.insert(LIVE_TABLE[kind],toRow(f));audit("create",kind,"");await refreshAdmin(cfg.title+" record added.")}catch(err){notice="Error: "+err.message;renderAdmin()}return}
   const rec={id:uid(kind),...f,deleted:false};db[cfg.key].push(rec);audit("create",kind,rec.id);notice=cfg.title+" record added.";save();renderAdmin()};
- $$("[data-d]").forEach(b=>b.onclick=()=>{const r=list.find(x=>x.id===b.dataset.d);r.deleted=true;audit("soft-delete",kind,r.id);notice="Record deleted. Restore is available.";save();renderAdmin()});
- $$("[data-r]").forEach(b=>b.onclick=()=>{const r=list.find(x=>x.id===b.dataset.r);r.deleted=false;audit("restore",kind,r.id);notice="Record restored.";save();renderAdmin()});
+ $$("[data-d]").forEach(b=>b.onclick=async()=>{const r=list.find(x=>x.id===b.dataset.d);
+  if(LIVE){try{await window.KJ_API.softDelete(LIVE_TABLE[kind],r.id);audit("soft-delete",kind,r.id);await refreshAdmin("Record deleted. Restore is available.")}catch(err){notice="Error: "+err.message;renderAdmin()}return}
+  r.deleted=true;audit("soft-delete",kind,r.id);notice="Record deleted. Restore is available.";save();renderAdmin()});
+ $$("[data-r]").forEach(b=>b.onclick=async()=>{const r=list.find(x=>x.id===b.dataset.r);
+  if(LIVE){try{await window.KJ_API.restore(LIVE_TABLE[kind],r.id);audit("restore",kind,r.id);await refreshAdmin("Record restored.")}catch(err){notice="Error: "+err.message;renderAdmin()}return}
+  r.deleted=false;audit("restore",kind,r.id);notice="Record restored.";save();renderAdmin()});
 }
 function viewAlerts(){
  const alerts=[];
@@ -370,8 +505,8 @@ function viewReports(){
  const inv=db.invoices.filter(i=>!i.deleted);
  const gst=inv.reduce((a,i)=>a+i.cgst+i.sgst,0);
  $("#adminView").innerHTML=head("Reports","Sales, GST, khata, stock value, backup and restore.")+`
- <div class="kpis"><div class="kpi"><div class="muted">Total Sales</div><div class="v">${inr(invAll.reduce((a,i)=>a+i.total,0))}</div></div>
- <div class="kpi"><div class="muted">GST Collected</div><div class="v">${inr(gst)}</div></div>
+ <div class="kpis"><div class="kpi"><div class="muted">Total Sales</div><div class="v">${inr(LIVE&&db.totals?db.totals.sales:inv.reduce((a,i)=>a+i.total,0))}</div></div>
+ <div class="kpi"><div class="muted">GST Collected</div><div class="v">${inr(LIVE&&db.totals?db.totals.gst:gst)}</div></div>
  <div class="kpi"><div class="muted">Khata Outstanding</div><div class="v">${inr(db.customers.reduce((a,c)=>a+customerBalance(c.id),0))}</div></div>
  <div class="kpi"><div class="muted">Stock Value (rate × qty)</div><div class="v">${inr(db.stock.filter(s=>!s.deleted).reduce((a,s)=>a+s.rate*s.qty,0))}</div></div></div>
  <div class="card"><h3>Backup & Restore</h3><p class="muted">Download a full backup file now. After handover, daily backup connects to the owner's Google Drive (30-day retention). Restore is tested before handover.</p>
@@ -383,7 +518,19 @@ function viewReports(){
  <h3>Audit Trail (latest)</h3><div class="table-wrap"><table><tr><th>Time</th><th>By</th><th>Action</th><th>Entity</th><th>Detail</th></tr>
  ${db.audit.slice(0,30).map(a=>`<tr><td>${esc(a.at)}</td><td>${esc(a.by)}</td><td>${esc(a.action)}</td><td>${esc(a.entity)} ${esc(a.id||"")}</td><td>${esc(a.detail||"")}</td></tr>`).join("")||'<tr><td colspan="5">No audit entries yet.</td></tr>'}</table></div>`;
  bindInvoiceActions();
- $("#backupBtn").onclick=async()=>{const raw=JSON.stringify(db); // compact, never pretty-printed
+ $("#backupBtn").onclick=async()=>{
+  let payload=db;
+  if(LIVE){try{notice="Preparing backup…";renderAdmin();const api=window.KJ_API;
+   payload={exportedAt:new Date().toISOString(),shop:SHOP.name,
+    customers:await api.exportTable("customers","id,name,phone,address,created_at,deleted_at"),
+    stock_items:await api.exportTable("stock_items","id,sku,name,category,purity,huid,hsn,weight_grams,qty,rate,gst_percent,deleted_at"),
+    invoices:await api.exportTable("invoices","id,invoice_no,customer_id,customer_name,customer_phone,taxable_amount,cgst_amount,sgst_amount,grand_total,amount_paid,payment_mode,status,created_at,deleted_at"),
+    invoice_items:await api.exportTable("invoice_items","id,invoice_id,description,hsn,qty,rate,gst_percent,amount"),
+    payments:await api.exportTable("payments","id,customer_id,invoice_id,amount,mode,note,created_at,deleted_at"),
+    girvi:await api.exportTable("girvi","id,customer_name,item_description,weight_grams,loan_amount,interest_percent_monthly,due_date,status,deleted_at"),
+    gold_schemes:await api.exportTable("gold_schemes","id,customer_name,monthly_amount,months_total,months_paid,next_due_date,status,deleted_at")};
+   notice="Backup downloaded."}catch(err){notice="Error: Backup failed ("+err.message+").";renderAdmin();return}}
+  const raw=JSON.stringify(payload); // compact, never pretty-printed
   audit("backup","database","json-gzip");
   if(window.CompressionStream){try{const stream=new Blob([raw]).stream().pipeThrough(new CompressionStream("gzip"));
    const blob=await new Response(stream).blob();
@@ -393,9 +540,15 @@ function viewReports(){
   download("kanhaiya-jewellers-backup-"+today()+".json",raw,"application/json")};
  $("#csvBtn").onclick=()=>{const rows=[["Bill No","Date","Customer","Taxable","CGST","SGST","Total","Paid"],...inv.map(i=>[i.no,i.date,i.customerName,i.taxable,i.cgst,i.sgst,i.total,i.paid])];
   download("bills.csv",rows.map(r=>r.map(x=>`"${String(x).replaceAll('"','""')}"`).join(",")).join("\n"),"text/csv")};
- $("#syncBtn").onclick=()=>{if(!navigator.onLine){notice="Error: Still offline. Queue is safe on this device.";renderAdmin();return}
+ $("#syncBtn").onclick=async()=>{if(!navigator.onLine){notice="Error: Still offline. Queue is safe on this device.";renderAdmin();return}
+  if(LIVE){let done=0;const remaining=[];
+   for(const q of db.offlineQueue){try{await pushInvoice(q.payload);done++}catch(err){
+     if(err.status===409){done++}else remaining.push(q)}}
+   db.offlineQueue=remaining;save();audit("sync","offline-queue",String(done));
+   await refreshAdmin(done?`Synced ${done} offline bill(s). Idempotency key prevents duplicates.`:"Offline queue is empty.");return}
   const n=db.offlineQueue.length;db.offlineQueue=[];audit("sync","offline-queue",String(n));notice=n?`Synced ${n} offline bill(s). Idempotency key prevents duplicates.`:"Offline queue is empty.";save();renderAdmin()};
- $("#restoreFile").onchange=async e=>{try{const file=e.target.files[0];let text;
+ $("#restoreFile").onchange=async e=>{if(LIVE){notice="Error: Live restore is done by the developer to protect shop data. Backup download works normally.";renderAdmin();return}
+  try{const file=e.target.files[0];let text;
   if(file.name.endsWith(".gz")&&window.DecompressionStream){
    text=await new Response(file.stream().pipeThrough(new DecompressionStream("gzip"))).text();
   }else text=await file.text();
@@ -421,11 +574,13 @@ function viewSettings(){
  <p><strong>Owner check once a month:</strong> Supabase dashboard → Usage. Healthy for one shop:
  egress under 500 MB/month, database under 100 MB, storage under 200 MB.
  If any number crosses half the free limit (egress 2.5 GB), inform the developer before it grows.</p></div>
- <div class="card"><h3>Connection Status</h3><p>Mode: <strong>${CFG.supabase.enabled?"Supabase connected":"Demo / local mode"}</strong><br>Google Drive backup: <strong>${CFG.backup.googleDriveEnabled?"Connected":"To connect at handover"}</strong></p>
+ <div class="card"><h3>Connection Status</h3><p>Mode: <strong>${LIVE?"Supabase connected (live)":"Demo / local mode"}</strong><br>Google Drive backup: <strong>${CFG.backup.googleDriveEnabled?"Connected":"To connect at handover"}</strong></p>
  <p class="muted">See README for client Gmail, Supabase, Cloudflare, domain and Drive setup steps.</p></div></div>`;
- $("#rateForm").onsubmit=e=>{e.preventDefault();if(!owner)return;const f=Object.fromEntries(new FormData(e.target));
-  db.rates={k24:Number(f.k24),k22:Number(f.k22),k18:Number(f.k18),silver:Number(f.silver),updated:today()};
-  audit("update","rates",today());notice="Rates updated on showroom and ticker.";save();renderAdmin()};
+ $("#rateForm").onsubmit=async e=>{e.preventDefault();if(!owner)return;const f=Object.fromEntries(new FormData(e.target));
+  const rates={k24:Number(f.k24),k22:Number(f.k22),k18:Number(f.k18),silver:Number(f.silver),updated:today()};
+  if(LIVE){try{await window.KJ_API.update("shop_settings",1,{rate_24k:rates.k24,rate_22k:rates.k22,rate_18k:rates.k18,rate_silver:rates.silver,rate_updated_at:new Date().toISOString(),updated_at:new Date().toISOString()});
+   db.rates=rates;audit("update","rates",today());notice="Rates updated on showroom and ticker.";renderAdmin()}catch(err){notice="Error: "+err.message;renderAdmin()}return}
+  db.rates=rates;audit("update","rates",today());notice="Rates updated on showroom and ticker.";save();renderAdmin()};
 }
 function route(){
  notice="";
@@ -438,4 +593,9 @@ function route(){
 window.addEventListener("hashchange",route);
 window.addEventListener("online",()=>{if(db.offlineQueue.length&&session){notice="Internet is back. Sync offline bills from Reports.";if(location.hash.startsWith("#/admin"))renderAdmin()}});
 save();route();
+if(LIVE){window.KJ_API.publicRates().then(r=>{if(!r)return;
+ db.rates={k24:num(r.rate_24k),k22:num(r.rate_22k),k18:num(r.rate_18k),silver:num(r.rate_silver),
+  updated:r.rate_updated_at?String(r.rate_updated_at).slice(0,10):"—"};
+ if(!location.hash.startsWith("#/admin")&&!location.hash.startsWith("#/c/"))renderHome();
+}).catch(()=>{/* rates stay blank until owner sets them; showroom still loads */})}
 })();

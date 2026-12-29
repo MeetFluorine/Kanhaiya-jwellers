@@ -1,6 +1,6 @@
 // Kanhaiya Jewellers and Bartan Dukan — runtime configuration
-// Fill these ONLY after the client-owned Supabase project is created.
-// Never put a service-role key here. Browser code uses the publishable/anon key + RLS.
+// Client-owned Supabase project: kanhaiya-jewellers (Mumbai, ap-south-1).
+// Publishable key only — safe in browser code with RLS. Never service-role.
 window.KJ_CONFIG = {
   shop: {
     name: "Kanhaiya Jewellers and Bartan Dukan",
@@ -14,9 +14,9 @@ window.KJ_CONFIG = {
     timing: "10:00 AM - 8:00 PM (confirm with client)"
   },
   supabase: {
-    url: "",        // e.g. https://<client-project-ref>.supabase.co
-    anonKey: "",    // publishable / anon key only
-    enabled: false  // set true after schema.sql + RLS + auth users are ready
+    url: "https://hgpyuuvcokqksetnyntw.supabase.co",
+    anonKey: "sb_publishable_TPJKpoVINb9sR9qpq0GZUg_1vcY9LYF",
+    enabled: true
   },
   backup: {
     googleDriveEnabled: false, // connect client's Google Drive during handover
@@ -32,5 +32,6 @@ window.KJ_CONFIG = {
     thumbMaxDimension: 400,
     polling: false           // never poll; refresh only on user action
   },
-  demoMode: true // localStorage demo until Supabase is connected; turn off for production
+  // Production: live Supabase. Demo data only with explicit ?demo=1 in URL.
+  demoMode: false
 };

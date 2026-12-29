@@ -128,3 +128,34 @@ Same note is shown in-app under Settings & Setup -> Usage Guardrail.
 - Confirm: making-charge style, wastage, old-gold exchange rules, HUID practice,
   girvi interest, scheme rules, bill print size/printer, Hindi/English UI preference.
 - Commercial: agreed price, advance, timeline (requirement sheet section L).
+
+## Live wiring status (29 Dec 2026)
+
+- Supabase project **kanhaiya-jewellers** (ref `hgpyuuvcokqksetnyntw`, Mumbai
+  ap-south-1) created in the client account; `database/schema.sql` applied.
+- `assets/config.js` wired to the live project (publishable key), demo off.
+  Demo data only with explicit `?demo=1` in the URL.
+- Real data layer in `assets/supabase-adapter.js` (PostgREST + Auth, 50-row
+  caps enforced in the adapter). Admin login = Supabase Auth email/password;
+  role from `profiles`. Billing/stock/khata/girvi/scheme/karigar/orders/rates
+  write through to Supabase; offline bills queue on device and sync from
+  Reports (idempotency via `client_offline_id`). Khata/report totals come
+  from aggregate views, never full-history pulls.
+- **Pending dashboard steps (browser, client account):**
+  1. Run `database/02_rls_policies.sql` in SQL Editor (confirm project ref
+     `hgpyuuvcokqksetnyntw` first). Until then anon rates + staff data are
+     blocked by design (verified 401).
+  2. Create owner Auth user `kanhaiya.jwellers.kj@gmail.com` (Authentication
+     → Users → Add user, temporary password), then re-run the last block of
+     `02_rls_policies.sql` to insert the owner `profiles` row. Chandan sets
+     the final owner password with the client at handover — never in chat.
+  3. Deploy Edge Function `customer-account` from
+     `supabase/functions/customer-account/index.ts` (dashboard → Edge
+     Functions → Deploy, or `supabase functions deploy customer-account`).
+     It uses the auto-provided `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY`.
+  4. Owner logs in once and sets today's rates (Settings) so the showroom
+     ticker shows real rates.
+- **Remaining handover items:** domain connect LAST (chandan's decision),
+  real logo/photos, shop timing, opening stock + khata balances import,
+  Google Drive backup authorisation by client, owner password handover,
+  staff user creation, price/advance confirmation.
