@@ -18,9 +18,9 @@ em.accent{font-style:italic;color:var(--gold)}
 .muted{color:var(--muted)}
 /* header */
 .topbar{position:sticky;top:0;z-index:40;background:#fff;color:var(--navy);box-shadow:0 6px 24px rgba(13,27,51,.08);border-bottom:1px solid var(--line)}
-.topbar-inner{max-width:var(--max);margin:auto;padding:14px clamp(14px,3vw,32px);display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.topbar-inner{max-width:var(--max);margin:auto;padding:9px clamp(14px,3vw,32px);display:flex;align-items:center;gap:18px;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:12px}
-.logo{width:44px;height:44px;flex:none;border:1.5px solid var(--gold);border-radius:50%;display:grid;place-items:center;font-family:'Cormorant Garamond',serif;font-size:22px;color:var(--gold);background:var(--gold-soft)}
+.logo-mark{width:44px;height:44px;flex:none;object-fit:contain}.brand .logo-full{height:54px;width:auto;max-width:235px;object-fit:contain}.footer-logo{width:min(300px,100%);height:auto;margin-bottom:14px}.sidebar .brand .logo-full{height:48px;max-width:205px}.login .brand{justify-content:center}.login .brand .logo-full{height:64px;max-width:285px}.cust-head .brand .logo-full{height:60px;max-width:265px}@media(max-width:640px){.brand .logo-full{height:42px;max-width:175px}}
 .brand b{font-family:'Cormorant Garamond',serif;font-size:21px;display:block;line-height:1.05;color:var(--navy)}
 .brand span{font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
 .nav{display:flex;gap:4px;margin-left:auto;align-items:center;flex-wrap:wrap}
@@ -349,7 +349,7 @@ th{text-align:left;font-size:11px;letter-spacing:.1em;text-transform:uppercase;c
 /* invoice print */
 #print-area{display:none}
 .invoice{font-family:Manrope,Arial,sans-serif;color:var(--ink);background:#fff}
-.invoice .strip{height:8px;background:linear-gradient(90deg,var(--navy),var(--gold),var(--gold2))}.invoice .logo{width:58px;height:58px;flex-basis:58px;font-size:26px}.bill-boxes{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:16px 0}.bill-box{background:var(--invoice-tint);border-radius:10px;padding:14px}.thank-you{background:linear-gradient(135deg,var(--gold-soft),#fff);border-radius:12px;padding:14px;text-align:center;color:var(--gold);font-weight:800;margin-top:22px}
+.invoice .strip{height:8px;background:linear-gradient(90deg,var(--navy),var(--gold),var(--gold2))}.invoice .logo-mark{width:58px;height:58px;flex-basis:58px}.bill-boxes{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:16px 0}.bill-box{background:var(--invoice-tint);border-radius:10px;padding:14px}.thank-you{background:linear-gradient(135deg,var(--gold-soft),#fff);border-radius:12px;padding:14px;text-align:center;color:var(--gold);font-weight:800;margin-top:22px}
 .invoice-body{padding:26px 30px}
 .invoice-head{display:flex;justify-content:space-between;align-items:center;gap:18px;border-bottom:2px solid var(--gold);padding-bottom:16px}
 .invoice-head h1{margin:0;font-size:30px}
