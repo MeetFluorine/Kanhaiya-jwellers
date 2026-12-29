@@ -226,13 +226,13 @@ function renderHome(){
  </div></div></section>
 
  <section class="section" style="padding-top:10px"><div class="wrap"><div class="reliability">
- <div class="sticky"><p class="eyebrow">Built to be reliable</p><h2>Beautiful outside, <em class="accent">never stops inside</em></h2><p>Built for a busy shop counter — fast on phone and computer, safe even when internet goes.</p><a class="btn navy" href="#visit">Visit the Showroom</a></div>
+ <div class="sticky"><p class="eyebrow">Why families trust us</p><h2>Trust earned at <em class="accent">every visit</em></h2><p>At ${esc(SHOP.name)}, every family is served personally — honest weight, clear rate and a proper bill, whether you buy a small bartan or a full bridal set.</p><a class="btn navy" href="#visit">Visit the Showroom</a></div>
  <div>
- ${[["bolt","Bill never gets stuck","Offline bill is saved on the device and syncs from Reports when internet returns. Duplicate sync is blocked."],
-    ["cloud","Data never gets lost","Every bill and khata entry is saved to the shop database. The owner can download a compressed backup anytime from Reports."],
-    ["check","Mistakes caught before billing","Wrong qty, rate, HSN or payment is stopped before the bill is made."],
-    ["phone","Phone and computer, both","Same billing, khata and reports on the counter computer and the owner's phone."],
-    ["users","Simple for staff","Big buttons, clear shop words on every screen. New staff learns billing in about 10 minutes."]]
+ ${[["shield","BIS hallmarked purity","Eligible gold jewellery is sold with BIS hallmark and HUID guidance, so the purity you pay for is the purity you take home."],
+    ["billing","Transparent billing at today's rate","Weight, rate, making charge and GST are shown clearly on every tax invoice. No hidden charges, nothing added quietly."],
+    ["swap","Fair value for old gold","Bring your old gold for exchange — weight and rate are calculated in front of you before you decide."],
+    ["scheme","Girvi and gold scheme you can trust","Keep your jewellery safe with girvi, or save month by month in the gold scheme — every entry is written and accounted for."],
+    ["users","Jewellery and bartan under one roof","Wedding jewellery, daily-use gold and silver, and household bartan — one trusted shop for the whole family's needs, served personally by the owner."]]
    .map(x=>`<div class="rel-row"><div class="tile">${icon(x[0])}</div><div><h3>${x[1]}</h3><p>${x[2]}</p></div></div>`).join("")}
  </div></div></div></section>
 
