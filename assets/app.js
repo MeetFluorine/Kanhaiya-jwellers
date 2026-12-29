@@ -788,6 +788,7 @@ function bindInvoiceActions(root=document){
  $$("[data-preview]",root).forEach(b=>b.onclick=()=>previewInvoice(db.invoices.find(i=>i.id===b.dataset.preview)));
  $$("[data-download]",root).forEach(b=>b.onclick=()=>downloadInvoicePDF(db.invoices.find(i=>i.id===b.dataset.download)));
  $$("[data-wa]",root).forEach(b=>b.onclick=()=>{const i=db.invoices.find(x=>x.id===b.dataset.wa);const c=db.customers.find(x=>x.id===i.customerId);
+  if(LIVE&&(!c||!c.token||String(i.id).startsWith("inv"))){toast("Bill is still saving — wait a moment, then send WhatsApp from Recent Bills");return}
   openWhatsAppInvoice(i,c)});
  $$("[data-delete-bill]",root).forEach(b=>b.onclick=()=>deleteBill(db.invoices.find(i=>i.id===b.dataset.deleteBill)));
 }
@@ -893,7 +894,7 @@ async function deleteBill(inv){
 async function pushInvoice(payload){
  const api=window.KJ_API,inv=payload.invoice;let custId=inv.customerId,customerToken=null;
  if(payload.newCustomer){
-  const row=await api.insert("customers",{name:payload.newCustomer.name,phone:payload.newCustomer.phone||null,address:payload.newCustomer.address||null});
+  const row=await api.insert("customers",{name:payload.newCustomer.name,phone:payload.newCustomer.phone||null,address:payload.newCustomer.address||null,public_token:payload.newCustomer.token});
   custId=row.id;customerToken=row.public_token||null;
  }
  const saved=await api.insert("invoices",{invoice_no:inv.no,customer_id:custId,customer_name:inv.customerName,
@@ -1199,6 +1200,8 @@ function viewBilling(){
     notice=`Bill ${inv.no} saved offline (${inr(inv.total)}). It will sync from Reports when internet returns.`;renderAdmin();return}
    notice="Saving bill…";renderAdmin();
    pushInvoice(payload).then(async(result)=>{audit("create","invoice",inv.no,"saved");
+     if(result&&result.saved)inv.id=result.saved.id;
+     if(newCust&&result){newCust.id=result.customerId;if(result.customerToken)newCust.token=result.customerToken;inv.customerId=result.customerId}
      const waPending=pendingWhatsApp&&pendingWhatsApp.invoiceNo===inv.no;pendingWhatsApp=null;
      try{await refreshAdmin(`Bill ${inv.no} saved (${inr(inv.total)}). Use Preview / Download PDF / WhatsApp from Recent Bills.`)}catch(e){}
      if(waPending){
