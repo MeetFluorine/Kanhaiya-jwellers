@@ -120,124 +120,135 @@ function amountWords(n){
 function waLink(phone,text){const p=String(phone||"").replace(/\D/g,"");const full=p.length===10?"91"+p:p;return "https://wa.me/"+full+"?text="+encodeURIComponent(text)}
 function customerLink(c){return location.origin+location.pathname+"#/c/"+c.token}
 function logo(){return `<div class="logo" aria-label="KJ logo">KJ</div>`}
-function topbar(){return `<header class="topbar"><div class="topbar-inner"><a class="brand" href="#/">${logo()}<span><h1>${esc(SHOP.shortName)}</h1><p>Ladniya · Madhubani</p></span></a>
-<nav class="nav"><a href="#collections">Collections</a><a href="#rates">Today's Rate</a><a href="#scheme">Gold Scheme</a>${DEMO&&db.customers[0]?`<a href="#/c/${db.customers[0].token}">My Account</a>`:""}<a href="#visit">Visit Us</a><a class="btn gold small" href="#/admin">Admin Login</a></nav></div>
-<div class="ticker"><div class="ticker-track">${tickerItems()}${tickerItems()}</div></div></header>`}
+function toast(msg){let t=document.querySelector(".toast");if(!t){t=document.createElement("div");t.className="toast";document.body.appendChild(t)}t.textContent=msg;t.classList.add("show");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("show"),2600)}
+const ICONS={dashboard:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',billing:'<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6"/>',stock:'<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',customers:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',alerts:'<path d="M21 12a9 9 0 1 1-4-7.5L21 3l-1 4A9 9 0 0 1 21 12z"/><path d="M8 12h8M8 16h5"/>',girvi:'<path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20M12 21L8 9l2.5-6M12 21l4-12-2.5-6"/>',scheme:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',karigar:'<path d="M14 7a4 4 0 0 1 5.6-3.6L17 6l1 3 2.6-.6A4 4 0 0 1 17 14l-9.5 9.5a2.1 2.1 0 0 1-3-3L14 11z"/>',orders:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',reports:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',portfolio:'<rect x="3" y="4" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M3 17l5-4 4 3 4-4 5 5"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/>',shield:'<path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M9 12l2 2 4-4"/>',swap:'<path d="M4 7h13l-3-3M20 17H7l3 3"/>',check:'<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',bolt:'<path d="M13 2L4 14h6l-1 8 9-12h-6z"/>',cloud:'<path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z"/>',phone:'<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',users:'<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5 7-5s7 1.5 7 5M16 5a3.5 3.5 0 0 1 0 7M18 15c2 .7 4 2.2 4 5"/>'};
+function icon(n){return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]||ICONS.check}</svg>`}
+function initMotion(){
+ const reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+ document.documentElement.classList.add("js-reveal");
+ const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add("revealed");io.unobserve(e.target)}}),{threshold:.12});
+ $$("[data-reveal]").forEach(el=>io.observe(el));
+ if(reduced||!window.gsap)return;
+ if(window.ScrollTrigger)gsap.registerPlugin(ScrollTrigger);
+ const tl=gsap.timeline({defaults:{ease:"power3.out"}});
+ tl.from(".hero h1 .line>span",{yPercent:110,duration:1,stagger:.13})
+   .from(".hero .lead,.hero-actions,.stats",{y:24,opacity:0,duration:.8,stagger:.12},"-=.6")
+   .from(".arch-wrap",{clipPath:"inset(100% 0 0 0)",duration:1.1},"-=.8")
+   .from(".float-card",{scale:.7,opacity:0,duration:.6,stagger:.15,ease:"back.out(1.8)"},"-=.4");
+ if(window.ScrollTrigger){
+  gsap.to(".arch",{yPercent:7,ease:"none",scrollTrigger:{trigger:".hero",start:"top top",end:"bottom top",scrub:true}});
+  gsap.from(".collage figure",{y:56,opacity:0,duration:.9,stagger:.14,ease:"power3.out",scrollTrigger:{trigger:".collage",start:"top 85%"}});
+ }
+}
+function enhanceTables(root=document){$$("table",root).forEach(t=>{const heads=$$("th",t).map(th=>th.textContent.trim());if(!heads.length)return;t.classList.add("responsive");$$("tr",t).forEach(tr=>{$$("td",tr).forEach((td,i)=>{if(heads[i])td.dataset.l=heads[i]})})})}
+function brandBlock(){return `<a class="brand" href="#/">${logo()}<span><b>${esc(SHOP.shortName)}</b><span>Ladniya · Madhubani</span></span></a>`}
+function myAccountLink(cls){return `<a class="${cls}" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, please send my account link.")}">My Account</a>`}
+function topbar(){return `<header class="topbar"><div class="topbar-inner">${brandBlock()}
+<nav class="nav"><a href="#collections">Collections</a><a href="#rates">Today's Rate</a><a href="#scheme">Gold Scheme</a>${myAccountLink("")}<a href="#visit">Visit Us</a><a class="btn gold" href="#/admin">Admin Login</a></nav></div>
+<div class="ticker"><div class="ticker-track"><div class="ticker-set">${tickerItems()}</div><div class="ticker-set" aria-hidden="true">${tickerItems()}</div></div></div></header>`}
 function tickerItems(){const r=db.rates;return `<span>Gold 24K <b>${inr(r.k24)}/g</b></span><span>Gold 22K <b>${inr(r.k22)}/g</b></span><span>Gold 18K <b>${inr(r.k18)}/g</b></span><span>Silver <b>${inr(r.silver)}/g</b></span><span>Updated <b>${esc(r.updated)}</b></span><span>BIS Hallmarked · HUID</span><span>Old gold exchange</span><span>WhatsApp <b>${SHOP.whatsapp}</b></span>`}
 function footer(){return `<footer class="footer"><div class="footer-grid">
-<div><a class="brand" href="#/">${logo()}<span><h1 style="font-size:21px;margin:0">${esc(SHOP.shortName)}</h1><p>Ladniya · Madhubani</p></span></a>
-<p class="muted" style="margin-top:14px">Hallmarked gold and silver jewellery, wedding and daily-use bartan, girvi and gold savings scheme — trusted by families of Ladniya.</p></div>
+<div>${brandBlock()}
+<p style="margin-top:14px">Hallmarked gold and silver jewellery, wedding and daily-use bartan, girvi and gold savings scheme at Jaynagar Road, Ladniya.</p></div>
 <div><h4>Collections</h4><a href="#collections">Bridal Gold</a><a href="#collections">Daily Gold</a><a href="#collections">Silver Collection</a><a href="#collections">Bartan Collection</a><a href="#scheme">Gold Scheme</a></div>
-<div><h4>Contact</h4><p class="muted" style="margin:0 0 8px">${esc(SHOP.address)}<br>Owner: ${esc(SHOP.owner)}<br>WhatsApp: ${SHOP.whatsapp}<br>Mobile: ${SHOP.mobile2}<br>${esc(SHOP.timing)}</p><a class="btn gold small" href="#/admin">Admin Login</a></div>
-</div><div class="footer-bottom">© ${new Date().getFullYear()} ${esc(SHOP.name)} · GSTIN ${SHOP.gstin}</div></footer>`}
+<div><h4>Contact</h4><p style="margin:0 0 8px">${esc(SHOP.address)}<br>Owner: ${esc(SHOP.owner)}<br>WhatsApp: ${SHOP.whatsapp}<br>Mobile: ${SHOP.mobile2}<br>${esc(SHOP.timing)}</p><a class="btn gold small" href="#/admin">Admin Login</a></div>
+</div><div class="footer-bottom">© ${new Date().getFullYear()} ${esc(SHOP.name)} · GSTIN ${SHOP.gstin} · Prices indicative at today's rate</div></footer>`}
 
 function renderHome(){
  const r=db.rates;
- const art=[["linear-gradient(160deg,#8a6a1d,#e6c65c)","KJ"],["linear-gradient(160deg,#b8912a,#f3d67b)","22K"],["linear-gradient(160deg,#68738c,#c9d2e0)","Ag"],["linear-gradient(160deg,#7c4a12,#d9a514)","Home"],["linear-gradient(160deg,#16294d,#b8912a)","KJ"],["linear-gradient(160deg,#a37c1e,#e6c65c)","22K"],["linear-gradient(160deg,#5b6a85,#dbe2ee)","Ag"],["linear-gradient(160deg,#8a5a1d,#e0aa4e)","Bartan"]];
+ const art=[["art-gold","KJ"],["art-gold2","22K"],["art-silver","Ag"],["art-bartan","Home"],["art-bartan","KJ"],["art-gold","22K"],["art-silver","Ag"],["art-gold2","Bartan"]];
  const products=[
-  ["Bridal Necklace Set","gold","22K · 28.5 g",168500],["Festive Gold Bangles","gold","22K · 24 g",141200],
-  ["Everyday Jhumka Earrings","gold","22K · 6.8 g",39800],["Gold Ring","gold","22K · 4.2 g",32400],
-  ["Silver Payal Pair","silver","Silver · 45 g",5200],["Silver Pooja Thali","silver","Silver · 120 g",9800],
-  ["Steel Dinner Set","bartan","51 pieces",2850],["Brass Pooja Set","bartan","7 pieces",1650]];
+  ["Bridal Necklace Set","gold","22K · 28.5 g",28.5,"k22"],["Festive Gold Bangles","gold","22K · 24 g",24,"k22"],
+  ["Everyday Jhumka Earrings","gold","22K · 6.8 g",6.8,"k22"],["Gold Ring","gold","22K · 4.2 g",4.2,"k22"],
+  ["Silver Payal Pair","silver","Silver · 45 g",45,"silver"],["Silver Pooja Thali","silver","Silver · 120 g",120,"silver"],
+  ["Steel Dinner Set","bartan","51 pieces",0,null],["Brass Pooja Set","bartan","7 pieces",0,null]];
+ const prodPrice=p=>p[4]&&r[p[4]]?inr(Math.round(p[3]*r[p[4]])):"Price on enquiry";
  $("#app").innerHTML=topbar()+`
  <main>
- <section class="hero"><div class="watermark">KJ</div><div class="wrap">
- <div><p class="eyebrow rise">Gold · Silver · Bartan — Ladniya</p>
- <h2 class="rise d1">Jewellery your<br>family will <em class="accent">trust</em><br><em class="accent">for generations</em></h2>
- <p class="lead rise d2">Hallmarked gold and silver jewellery, daily-use and wedding utensils, old-gold exchange guidance, girvi and gold savings scheme — all under one roof at Jaynagar Road.</p>
- <div class="hero-actions rise d3"><a class="btn whatsapp" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, I want to enquire about jewellery at Kanhaiya Jewellers.")}">WhatsApp Enquiry</a>
- <a class="btn navy" href="#visit">Book Appointment</a><a class="btn" href="#collections">View Collections</a>${DEMO&&db.customers[0]?`<a class="btn gold" href="#/c/${db.customers[0].token}">My Account</a>`:""}</div>
- <div class="stats rise d3"><div><b>100%</b><span>BIS hallmark guidance</span></div><div><b>22K</b><span>Hallmarked gold</span></div><div><b>GST</b><span>Transparent billing</span></div><div><b>4.9★</b><span>Customer trust</span></div></div></div>
- <div class="arch-wrap rise d2"><div class="arch"><div class="arch-fallback">KJ</div></div>
+ <section class="hero"><div class="wrap">
+ <div><p class="eyebrow">Gold · Silver · Bartan — Ladniya</p>
+ <h1><span class="line"><span>Jewellery your</span></span><span class="line"><span>family will <em class="accent">trust</em></span></span><span class="line"><span><em class="accent">for generations</em></span></span></h1>
+ <p class="lead">Hallmarked gold and silver jewellery, daily-use and wedding utensils, old-gold exchange guidance, girvi and gold savings scheme — all under one roof at Jaynagar Road.</p>
+ <div class="hero-actions"><a class="btn whatsapp" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, I want to enquire about jewellery at Kanhaiya Jewellers.")}">WhatsApp Enquiry</a>
+ <a class="btn navy" href="#visit">Book Appointment</a><a class="btn" href="#collections">View Collections</a>${myAccountLink("btn")}</div>
+ <div class="stats"><div><b>22K</b><span>Hallmarked gold</span></div><div><b>GST</b><span>Transparent billing</span></div><div><b>Silver</b><span>&amp; bartan</span></div><div><b>Khata</b><span>Private link</span></div></div></div>
+ <div class="arch-wrap"><div class="arch"><div class="arch-fallback">KJ</div></div>
  <div class="float-card rate"><div class="fc-label">Today's Gold Rate · 22K</div><div class="fc-value">${inr(r.k22)}/g</div></div>
  <div class="float-card bis"><div class="fc-value">BIS Hallmark</div><div class="fc-label">HUID on every piece ✓</div></div></div>
  </div></section>
 
  <section class="section"><div class="wrap">
  <div class="collage">
-  ${[["Bridal","Bridal Necklace Sets",0],["Festive","Festive Gold Bangles",1],["Everyday","Everyday Jhumka Earrings",4]].map(x=>`<figure><div class="ph" style="background:${art[x[2]][0]}">${art[x[2]][1]}</div><figcaption><span>${x[0]}</span>${x[1]}</figcaption></figure>`).join("")}
+  ${[["Bridal","Bridal Necklace Sets",0],["Festive","Festive Gold Bangles",1],["Everyday","Everyday Jhumka Earrings",4]].map(x=>`<figure><div class="ph ${art[x[2]][0]}">${art[x[2]][1]}</div><figcaption><span>${x[0]}</span>${x[1]}</figcaption></figure>`).join("")}
  </div></div></section>
 
  <section class="section" id="rates" style="padding-top:10px"><div class="wrap">
- <p class="eyebrow">Today's Rate</p><h2>Gold &amp; silver, <em class="accent">priced openly</em></h2>
- <p class="sub">Indicative rates, updated ${esc(r.updated)}. Making charges and GST are shown clearly on the bill. Please confirm the final rate at the shop before purchase.</p>
+ <div class="section-head" data-reveal><p class="eyebrow">Transparent pricing</p><h2>Today's gold &amp; silver rate</h2><p>Indicative rates, updated ${esc(r.updated)}. Collection prices below are calculated from this rate. Making charges and GST are shown clearly on the bill.</p></div>
  <div class="rate-grid">
-  ${[["24K Gold",r.k24,0],["22K Gold",r.k22,1],["18K Gold",r.k18,0],["Silver",r.silver,0]].map(x=>`<div class="rate-card ${x[2]?"featured":""}"><div class="metal">${x[0]}${x[2]?' · Most billed':""}</div><div class="rate">${inr(x[1])}</div><div class="${x[2]?"":"muted"}">per gram</div></div>`).join("")}
+  ${[["24K Gold",r.k24,0],["22K Gold",r.k22,1],["18K Gold",r.k18,0],["Silver",r.silver,0]].map(x=>`<div class="rate-card ${x[2]?"featured":""}"><div class="metal">${x[0]}${x[2]?' · Most billed':""}</div><div class="rate num">${x[1]?inr(x[1]):"Ask at shop"}</div><p>per gram</p></div>`).join("")}
  </div></div></section>
 
  <section class="section" id="collections" style="padding-top:10px"><div class="wrap">
- <p class="eyebrow">Collections</p><h2>For wedding, festival <em class="accent">&amp; every day</em></h2>
- <p class="sub">Live indicative prices from today's rate. Visit the shop or ask on WhatsApp for exact weight and making charges.</p>
+ <div class="section-head" data-reveal><p class="eyebrow">Our collections</p><h2>Designs for every occasion</h2><p>Indicative metal value at today's rate, before making charges and GST. Visit the shop or ask on WhatsApp for exact weight and final price.</p></div>
  <div class="chips" id="collChips">${[["all","All"],["gold","Gold"],["silver","Silver"],["bartan","Bartan"]].map((c,i)=>`<button class="chip ${i===0?"active":""}" data-cat="${c[0]}">${c[1]}</button>`).join("")}</div>
  <div class="product-grid" id="productGrid">
-  ${products.map((p,i)=>`<article class="product" data-cat="${p[1]}"><div class="art" style="background:${art[i][0]}"><span class="bis-badge">BIS HALLMARK · HUID</span>${art[i][1]}</div>
-  <div class="body"><span class="badge">${p[1]==="bartan"?"Bartan":p[1]==="silver"?"Silver":"Gold"}</span><h3>${p[0]}</h3><div class="muted">${p[2]}</div>
-  <div class="price">${inr(p[3])} <small class="muted" style="font-weight:600">indicative</small></div>
+  ${products.map((p,i)=>`<article class="product" data-cat="${p[1]}"><div class="art ${art[i][0]}">${p[1]==="gold"?'<span class="bis-badge">BIS</span>':""}${art[i][1]}</div>
+  <div class="body"><h3>${p[0]}</h3><div class="muted small">${p[2]}</div>
+  <div class="price num">${prodPrice(p)}<small>${p[4]?"metal value at today's rate":"ask on WhatsApp"}</small></div>
   <a class="btn small whatsapp" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, please share details of "+p[0]+".")}">Ask on WhatsApp</a></div></article>`).join("")}
  </div></div></section>
 
- <section class="section" style="padding-top:10px"><div class="wrap"><div class="grid">
-  ${[["◆","BIS Hallmark & HUID","Every eligible gold piece carries hallmark guidance and HUID, so purity is never a guess."],["⇄","Old Gold Exchange","Bring old gold, get transparent weight and rate calculation in front of you."],["▦","Transparent GST Billing","HSN, CGST/SGST and amount in words on every tax invoice. No hidden charges."]].map(x=>`<div class="card"><div class="trust-icon">${x[0]}</div><h3 style="font-size:22px;margin:0 0 6px">${x[1]}</h3><p class="muted" style="margin:0">${x[2]}</p></div>`).join("")}
+ <section class="section" style="padding-top:10px"><div class="wrap"><div class="section-head" data-reveal><p class="eyebrow">Why families choose us</p><h2>Purity you can verify</h2></div><div class="trust-grid">
+  ${[["shield","BIS Hallmark & HUID","Every eligible gold piece carries hallmark guidance and HUID, so purity is never a guess."],["swap","Old Gold Exchange","Bring old gold, get transparent weight and rate calculation in front of you."],["billing","Transparent GST Billing","HSN, CGST/SGST and amount in words on every tax invoice. No hidden charges."]].map(x=>`<div class="card"><div class="trust-icon">${icon(x[0])}</div><h3 style="font-size:23px;margin:10px 0 6px">${x[1]}</h3><p class="muted" style="margin:0;font-size:14px;line-height:1.65">${x[2]}</p></div>`).join("")}
  </div></div></section>
 
  <section class="section" id="scheme" style="padding-top:10px"><div class="wrap"><div class="band">
  <div><p class="eyebrow">Gold Savings Scheme</p><h2 style="font-size:clamp(30px,4vw,44px)">Save monthly, <em class="accent">shine at the wedding</em></h2>
- <ul class="checklist"><li>Start with a small monthly amount</li><li>Every instalment recorded in your khata</li><li>Private link to see paid months anytime</li><li>WhatsApp reminder before every due date</li></ul>
+ <ul class="checklist"><li>Start with a small monthly amount</li><li>Every instalment recorded in your khata</li><li>Private link to see paid months anytime</li><li>WhatsApp reminder on request before due date</li></ul>
  <a class="btn gold" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, I want to join the gold savings scheme.")}">Join on WhatsApp</a></div>
- <div class="card" style="border-color:var(--gold-soft)"><h3 style="margin-top:0;font-size:22px">Scheme Calculator</h3>
+ <div class="calc-box"><h3 style="margin-top:0">Scheme Calculator</h3>
  <div class="field"><label>Monthly Amount (₹)</label><input id="schemeAmt" type="number" value="5000" min="500" step="500"></div>
  <div class="field" style="margin-top:12px"><label>Months</label><input id="schemeMonths" type="number" value="12" min="6" max="36"></div>
- <p style="margin:16px 0 0">Total saved: <strong id="schemeTotal" style="color:var(--gold);font-size:20px">${inr(60000)}</strong><br><span class="muted">At today's 22K rate, approx. <span id="schemeGrams">${r.k22? (60000/r.k22).toFixed(2):"—"}</span> g gold.</span></p></div>
+ <p class="out" style="margin:16px 0 0">Total saved: <b id="schemeTotal">${inr(60000)}</strong><br><span class="muted">At today's 22K rate, approx. <span id="schemeGrams">${r.k22? (60000/r.k22).toFixed(2):"—"}</span> g gold.</span></p></div>
  </div></div></section>
 
  <section class="section" style="padding-top:10px"><div class="wrap"><div class="link-band">
- <div><p class="eyebrow">Your Private Account Link</p><h2 style="font-size:clamp(30px,4vw,44px)">Udhaar, payments &amp; scheme — <em class="accent">on your phone</em></h2>
- <div class="step"><div class="n">1</div><div><strong>Bill at the shop</strong><br><span class="muted">Your private link is created with your first bill.</span></div></div>
- <div class="step"><div class="n">2</div><div><strong>Link on WhatsApp</strong><br><span class="muted">No app, no password. Just tap your link.</span></div></div>
- <div class="step"><div class="n">3</div><div><strong>See everything</strong><br><span class="muted">Balance, purchases, payments, girvi and scheme.</span></div></div>
- <span class="url-pill">kanhaiyajewellers.in/c/your-private-code</span><br>
- ${DEMO&&db.customers[0]?`<a class="btn navy" href="#/c/${db.customers[0].token}">Open Demo Account</a>`:`<a class="btn navy" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, please send my account link.")}">Get My Link on WhatsApp</a>`}</div>
- <div class="phone"><div class="balance"><div style="font-size:12px;letter-spacing:.12em;font-weight:700;color:var(--gold2)">TOTAL UDHAAR BALANCE</div><div class="amt">${inr(64960)}</div>
- <div class="progress"><i style="width:35%"></i></div><div style="font-size:12.5px;margin-top:8px;color:#cdd9f2">Paid ${inr(34435)} of ${inr(99395)}</div></div>
- <div class="mini"><span>22K Gold Necklace</span><strong>${inr(99395)}</strong></div>
- <div class="mini"><span>Payment · UPI</span><strong style="color:var(--ok)">− ${inr(34435)}</strong></div>
- <div class="mini" style="border:0"><span>Gold Scheme</span><strong>8/12 months</strong></div></div>
+ <div><p class="eyebrow">New · Your private account link</p><h2>Your full account with us, <em class="accent">one private link</em></h2><p>No app to download, no password to remember. When we send your bill on WhatsApp, it carries your own private link.</p>
+ <ol class="steps"><li>Bill at the shop — your private link is created with your first bill.</li><li>Link on WhatsApp — no app, no password, just tap your link.</li><li>See everything — balance, purchases, payments, girvi and scheme.</li></ol>
+ <span class="url-pill">${esc(location.host)}/#/c/your-private-code</span>
+ <a class="btn navy" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, please send my account link.")}">Get My Link on WhatsApp</a></div>
+ <div class="phone"><div class="phone-bar"></div><div class="mini-acct"><div class="hi">Namaste,</div><h3>Your Account</h3>
+ <div class="balance"><small>Your balance (udhaar)</small><div class="amt">On your link</div><p>Balance, due date and payments — always updated.</p></div>
+ <div class="mini"><span>Purchases</span><strong>Bill-wise</strong></div>
+ <div class="mini"><span>Payments</span><strong style="color:var(--green)">Recorded</strong></div>
+ <div class="mini" style="border:0"><span>Gold Scheme · Girvi</span><strong>On link</strong></div></div></div>
  </div></div></section>
 
  <section class="section" style="padding-top:10px"><div class="wrap"><div class="reliability">
- <div class="sticky"><p class="eyebrow">Reliable Billing</p><h2>Beautiful outside, <em class="accent">never stops inside</em></h2>
- <p class="sub">Built for a busy shop counter — fast on phone and computer, safe even when internet goes.</p></div>
+ <div class="sticky"><p class="eyebrow">Built to be reliable</p><h2>Beautiful outside, <em class="accent">never stops inside</em></h2><p>Built for a busy shop counter — fast on phone and computer, safe even when internet goes.</p><a class="btn navy" href="#visit">Visit the Showroom</a></div>
  <div>
- ${[["⚡","Bill never stuck","Offline bill is saved on the device and syncs when internet returns. No duplicate, ever."],
-    ["☁","Daily backup","Backup copy goes to the owner's Google Drive after setup, with restore tested before handover."],
-    ["✓","Mistake check","Wrong qty, rate, HSN or payment is stopped before the bill is made."],
-    ["▣","Phone + computer","Same billing, khata and reports on the counter computer and the owner's phone."],
-    ["☺","Simple for staff","Big buttons, clear shop words on every screen, training included at handover."]]
-   .map(x=>`<div class="rel-row"><div class="tile">${x[0]}</div><div><h3>${x[1]}</h3><p class="muted" style="margin:0">${x[2]}</p></div></div>`).join("")}
+ ${[["bolt","Bill never gets stuck","Offline bill is saved on the device and syncs from Reports when internet returns. Duplicate sync is blocked."],
+    ["cloud","Data never gets lost","Every bill and khata entry is saved to the shop database. The owner can download a compressed backup anytime from Reports."],
+    ["check","Mistakes caught before billing","Wrong qty, rate, HSN or payment is stopped before the bill is made."],
+    ["phone","Phone and computer, both","Same billing, khata and reports on the counter computer and the owner's phone."],
+    ["users","Simple for staff","Big buttons, clear shop words on every screen. New staff learns billing in about 10 minutes."]]
+   .map(x=>`<div class="rel-row"><div class="tile">${icon(x[0])}</div><div><h3>${x[1]}</h3><p>${x[2]}</p></div></div>`).join("")}
  </div></div></div></section>
 
- <section class="section" style="padding-top:10px"><div class="wrap">
- <p class="eyebrow">Customer Words</p><h2>Families of Ladniya <em class="accent">trust us</em></h2>
- <div class="grid">
- ${[["\"Beti ki shaadi ka set yahin se liya. Rate aur weight sab saamne bataya, bill bhi saaf mila.\"","Sunita Devi · Ladniya"],
-    ["\"Purana sona diya, naya bangle ban gaya. Hisab ekdum transparent tha.\"","Priya Sharma · Jaynagar"],
-    ["\"Khata ka link WhatsApp par mil jata hai, kitna bacha hai ghar baithe dikh jata hai.\"","Ramesh Kumar · Madhubani"]]
-   .map(x=>`<div class="card"><div class="stars">★★★★★</div><p style="margin:12px 0">${x[0]}</p><strong>${x[1]}</strong></div>`).join("")}
- </div></div></section>
-
  <section class="section" id="visit" style="padding-top:10px"><div class="wrap">
- <p class="eyebrow">Visit Us</p><h2>Come, <em class="accent">see it yourself</em></h2>
+ <div class="section-head" data-reveal><p class="eyebrow">Visit the showroom</p><h2>Book an appointment or video call</h2><p>Walk-ins welcome. For bridal viewing, book a slot and we will keep designs ready for you.</p></div>
  <div class="visit-grid">
- <div class="map-box"><div class="map-pin"><div class="dot"></div><div class="label">${esc(SHOP.shortName)} · Jaynagar Road</div></div></div>
- <div class="card"><h3 style="margin-top:0;font-size:24px">${esc(SHOP.name)}</h3>
+ <div class="map-box"><div class="map-pin"><div class="label">${esc(SHOP.shortName)} · Jaynagar Road</div><div class="dot"></div></div></div>
+ <div class="card"><h3 style="margin-top:0;font-size:24px">Showroom</h3><p><strong>${esc(SHOP.name)}</strong></p>
  <p class="muted">${esc(SHOP.address)}<br>Owner: ${esc(SHOP.owner)}<br>WhatsApp: ${SHOP.whatsapp} · Mobile: ${SHOP.mobile2}<br>Timing: ${esc(SHOP.timing)}</p>
- <form id="visitForm"><div class="form" style="grid-template-columns:1fr 1fr">
+ <p><a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(SHOP.name+", "+SHOP.address)}">Get Directions</a></p><h3>Book appointment / video call</h3><form id="visitForm"><div class="form" style="grid-template-columns:1fr 1fr">
  <div class="field"><label>Your Name</label><input name="name" required></div>
  <div class="field"><label>Mobile</label><input name="phone" inputmode="tel"></div></div>
- <div class="field" style="margin-top:12px"><label>What do you want to see?</label><input name="want" placeholder="Bridal set, bangles, bartan..."></div>
- <div class="toolbar"><button class="btn gold">Book Appointment on WhatsApp</button></div></form></div>
+ <div class="form" style="grid-template-columns:1fr 1fr"><div class="field"><label>Type</label><select name="type"><option>Showroom visit</option><option>Video call</option><option>Bridal consultation</option><option>Old gold exchange</option></select></div><div class="field"><label>Preferred Date</label><input name="date" type="date"></div></div><div class="field"><label>What are you looking for? (optional)</label><input name="want" placeholder="Bridal set, bangles, bartan..."></div>
+ <button class="btn gold" style="width:100%">Request Appointment</button></form></div>
  </div></div></section>
  </main>`+footer();
+ initMotion();
  $$("#collChips .chip").forEach(ch=>ch.onclick=()=>{
   $$("#collChips .chip").forEach(x=>x.classList.remove("active"));ch.classList.add("active");
   $$("#productGrid .product").forEach(p=>p.style.display=(ch.dataset.cat==="all"||p.dataset.cat===ch.dataset.cat)?"":"none")});
@@ -246,57 +257,60 @@ function renderHome(){
   $("#schemeGrams").textContent=r.k22?(a*m/r.k22).toFixed(2):"—"};
  $("#schemeAmt").oninput=calcScheme;$("#schemeMonths").oninput=calcScheme;
  $("#visitForm").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
-  window.open(waLink(SHOP.whatsapp,`Namaste, I am ${f.name} (${f.phone||""}). I want to book a visit to see: ${f.want||"jewellery"}.`)," _blank".trim())};
+  window.open(waLink(SHOP.whatsapp,`Namaste, I am ${f.name} (${f.phone||""}). ${f.type||"Showroom visit"}${f.date?" on "+f.date:""} — I want to see: ${f.want||"jewellery"}.`)," _blank".trim())};
 }
 
+function customerPage(c,balance,totalPurchases,totalPaid,inv,pays,girvi,schemes){
+ const pct=totalPurchases?Math.min(100,Math.round(totalPaid/totalPurchases*100)):100;
+ const tl=[...inv.map(i=>({d:i.date,t:"Purchase · "+i.no,sub:i.items,a:-i.total,cls:"buy",mark:"↓"})),
+           ...pays.map(x=>({d:x.date,t:"Payment · "+(x.mode||"-"),sub:x.invoiceNo||"Khata payment",a:x.amount,cls:"pay",mark:"↑"}))]
+          .sort((a,b)=>String(b.d).localeCompare(String(a.d))).slice(0,LIM.customerHistoryLimit);
+ $("#app").innerHTML=`<div class="cust-screen"><div class="cust-top"><div class="cust-top-in"><span>Your private account link · No login needed</span><a class="btn gold small" href="#/">Shop Website</a></div></div>
+ <main class="customer-wrap">
+ <div class="cust-head">${brandBlock()}<h1>Namaste, ${esc(c.name)}</h1>
+ <p>Your account with ${esc(SHOP.name)} — purchases, payments, girvi and scheme, always up to date.</p></div>
+ <div class="cust-url"><span>${esc(location.host)}/#/c/…</span><button class="btn small" id="copyCustUrl">Copy Link</button></div>
+ <div class="balance-card"><small>Your balance (udhaar)</small><div class="amt num">${inr(balance)}</div>
+ <p>Paid ${inr(totalPaid)} of ${inr(totalPurchases)} total purchases.</p>
+ <div class="progress"><i style="width:${pct}%"></i></div>
+ <div class="bar-labels"><span>${pct}% paid</span><span>Balance ${inr(balance)}</span></div></div>
+ <div class="card cust-sec"><h2>Purchases &amp; payments</h2>
+ ${tl.map(x=>`<div class="tl-row"><div class="tl-dot ${x.cls}">${x.mark}</div><div class="grow"><b>${esc(x.t)}</b><span>${esc(x.d)} · ${esc(x.sub)}</span></div><div class="amt num" style="color:${x.a>0?"var(--green)":"var(--ink)"}">${x.a>0?"− ":""}${inr(Math.abs(x.a))}</div></div>`).join("")||'<p class="muted">No purchases or payments yet.</p>'}</div>
+ <div class="cust-grid">
+ <div class="card cust-sec"><h2>Girvi (gold loan)</h2>${girvi.length?girvi.map(g=>`<div class="tl-row"><div class="grow"><b>${esc(g.item)}</b><span>Due ${esc(g.due||"-")} · ${esc(g.status)}</span></div><div class="amt num">${inr(g.loan)}</div></div>`).join(""):'<p class="muted">No girvi loan.</p>'}</div>
+ <div class="card cust-sec"><h2>Gold scheme</h2>${schemes.length?schemes.map(g=>`<div class="tl-row"><div class="grow"><b>${inr(g.monthly)}/month</b><span>${g.paidMonths}/${g.totalMonths} paid · Next ${esc(g.nextDue||"-")}</span></div><span class="badge ok">${esc(g.status)}</span></div>`).join(""):'<p class="muted">No gold scheme yet.</p>'}</div>
+ </div>
+ <div class="cust-actions"><a class="btn whatsapp" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, I am "+c.name+". I want to ask about my account balance.")}">WhatsApp the Shop</a>
+ <a class="btn navy" href="tel:+91${SHOP.whatsapp}">Call the Shop</a></div>
+ <p class="muted small" style="text-align:center;margin-top:16px">This private link is only for you — please do not share it with anyone. It works without any password, and the shop can reset it anytime if your phone is lost.</p>
+ </main></div>`+footer();
+ enhanceTables();
+ const cp=$("#copyCustUrl");if(cp)cp.onclick=async()=>{await navigator.clipboard.writeText(location.href);toast("Account link copied")};
+}
 function renderCustomer(tokenValue){
  if(LIVE){renderCustomerLive(tokenValue);return}
- const c=db.customers.find(x=>x.token===tokenValue&&!x.deleted);
+ const c=db.customers.find(x=>x.token===tokenValue);
  if(!c){$("#app").innerHTML=topbar()+`<main class="customer-wrap"><div class="notice error">This account link is not valid. Please ask the shop for a new link.</div></main>`+footer();return}
  const invAll=db.invoices.filter(i=>i.customerId===c.id&&!i.deleted);
- const inv=[...invAll].reverse().slice(0,LIM.customerHistoryLimit); // latest only, light payload
- const paysAll=db.payments.filter(p=>p.customerId===c.id);
- const pays=[...paysAll].reverse().slice(0,LIM.customerHistoryLimit);
- const girvi=db.girvi.filter(g=>g.customerId===c.id&&!g.deleted);
- const schemes=db.schemes.filter(s=>s.customerId===c.id&&!s.deleted);
- $("#app").innerHTML=topbar()+`<main class="customer-wrap">
- <p class="eyebrow">My Account</p><h2 style="font-size:40px;margin:8px 0">Namaste, ${esc(c.name)}</h2>
- <p class="muted">Your private account with ${esc(SHOP.name)}. Do not share this link with anyone.</p>
- <span class="url-pill">Private account link · do not share</span><div class="balance-card"><div style="font-size:12px;letter-spacing:.12em;font-weight:700;color:var(--gold2)">TOTAL UDHAAR BALANCE</div><div class="amt">${inr(customerBalance(c.id))}</div><div class="progress"><i style="width:${invAll.reduce((a,i)=>a+i.total,0)?Math.min(100,Math.round(paysAll.reduce((a,p)=>a+p.amount,0)/invAll.reduce((a,i)=>a+i.total,0)*100)):100}%"></i></div></div><div class="kpis"><div class="kpi"><div class="muted">Balance</div><div class="v">${inr(customerBalance(c.id))}</div></div>
- <div class="kpi"><div class="muted">Total Purchases</div><div class="v">${inr(invAll.reduce((a,i)=>a+i.total,0))}</div></div>
- <div class="kpi"><div class="muted">Total Paid</div><div class="v">${inr(paysAll.reduce((a,p)=>a+p.amount,0))}</div></div></div>
- <h3>Purchases (latest ${LIM.customerHistoryLimit})</h3><div class="table-wrap"><table><tr><th>Bill</th><th>Date</th><th>Items</th><th>Total</th><th>Paid on Bill</th></tr>
- ${inv.map(i=>`<tr><td>${esc(i.no)}</td><td>${esc(i.date)}</td><td>${i.items.map(x=>esc(x.description)).join(", ")}</td><td>${inr(i.total)}</td><td>${inr(i.paid)}</td></tr>`).join("")||'<tr><td colspan="5">No purchases yet.</td></tr>'}</table></div>
- <h3>Payments (latest ${LIM.customerHistoryLimit})</h3><div class="table-wrap"><table><tr><th>Date</th><th>Bill</th><th>Mode</th><th>Amount</th></tr>
- ${pays.map(p=>`<tr><td>${esc(p.date)}</td><td>${esc(p.invoiceNo||"-")}</td><td>${esc(p.mode||"-")}</td><td>${inr(p.amount)}</td></tr>`).join("")||'<tr><td colspan="4">No payments yet.</td></tr>'}</table></div>
- ${girvi.length?`<h3>Girvi</h3><div class="table-wrap"><table><tr><th>Item</th><th>Loan</th><th>Due</th><th>Status</th></tr>${girvi.map(g=>`<tr><td>${esc(g.item)}</td><td>${inr(g.loan)}</td><td>${esc(g.due)}</td><td>${esc(g.status)}</td></tr>`).join("")}</table></div>`:""}
- ${schemes.length?`<h3>Gold Scheme</h3><div class="table-wrap"><table><tr><th>Monthly</th><th>Paid</th><th>Next Due</th><th>Status</th></tr>${schemes.map(s=>`<tr><td>${inr(s.monthly)}</td><td>${s.paidMonths}/${s.totalMonths}</td><td>${esc(s.nextDue)}</td><td>${esc(s.status)}</td></tr>`).join("")}</table></div>`:""}
- <div class="toolbar"><a class="btn whatsapp" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, I am "+c.name+". I want to ask about my account balance.")}">Ask Shop on WhatsApp</a></div>
- </main>`+footer();
+ const paysAll=db.payments.filter(x=>x.customerId===c.id);
+ customerPage(c,customerBalance(c.id),invAll.reduce((a,i)=>a+i.total,0),paysAll.reduce((a,x)=>a+x.amount,0),
+  [...invAll].reverse().slice(0,LIM.customerHistoryLimit).map(i=>({no:i.no,date:i.date,items:i.items.map(x=>x.description).join(", "),total:i.total})),
+  [...paysAll].reverse().slice(0,LIM.customerHistoryLimit),
+  db.girvi.filter(g=>g.customerId===c.id&&!g.deleted),
+  db.schemes.filter(g=>g.customerId===c.id&&!g.deleted));
 }
-
 async function renderCustomerLive(tokenValue){
  $("#app").innerHTML=topbar()+`<main class="customer-wrap"><div class="notice">Loading your account…</div></main>`+footer();
  let data;
  try{data=await window.KJ_API.customerAccount(tokenValue)}
  catch(e){$("#app").innerHTML=topbar()+`<main class="customer-wrap"><div class="notice error">This account link is not valid. Please ask the shop for a new link.</div></main>`+footer();return}
- const c=data.customer,inv=data.invoices||[],pays=data.payments||[],girvi=data.girvi||[],schemes=data.schemes||[];
- $("#app").innerHTML=topbar()+`<main class="customer-wrap">
- <p class="eyebrow">My Account</p><h2 style="font-size:40px;margin:8px 0">Namaste, ${esc(c.name)}</h2>
- <p class="muted">Your private account with ${esc(SHOP.name)}. Do not share this link with anyone.</p>
- <span class="url-pill">Private account link · do not share</span><div class="balance-card"><div style="font-size:12px;letter-spacing:.12em;font-weight:700;color:var(--gold2)">TOTAL UDHAAR BALANCE</div><div class="amt">${inr(data.balance)}</div><div class="progress"><i style="width:${data.totalPurchases?Math.min(100,Math.round(data.totalPaid/data.totalPurchases*100)):100}%"></i></div></div><div class="kpis"><div class="kpi"><div class="muted">Balance</div><div class="v">${inr(data.balance)}</div></div>
- <div class="kpi"><div class="muted">Total Purchases</div><div class="v">${inr(data.totalPurchases)}</div></div>
- <div class="kpi"><div class="muted">Total Paid</div><div class="v">${inr(data.totalPaid)}</div></div></div>
- <h3>Purchases (latest ${LIM.customerHistoryLimit})</h3><div class="table-wrap"><table><tr><th>Bill</th><th>Date</th><th>Items</th><th>Total</th><th>Paid on Bill</th></tr>
- ${inv.map(i=>`<tr><td>${esc(i.invoice_no)}</td><td>${esc(String(i.created_at).slice(0,10))}</td><td>${(i.items||[]).map(x=>esc(x.description)).join(", ")}</td><td>${inr(i.grand_total)}</td><td>${inr(i.amount_paid)}</td></tr>`).join("")||'<tr><td colspan="5">No purchases yet.</td></tr>'}</table></div>
- <h3>Payments (latest ${LIM.customerHistoryLimit})</h3><div class="table-wrap"><table><tr><th>Date</th><th>Mode</th><th>Amount</th></tr>
- ${pays.map(p=>`<tr><td>${esc(String(p.created_at).slice(0,10))}</td><td>${esc(p.mode||"-")}</td><td>${inr(p.amount)}</td></tr>`).join("")||'<tr><td colspan="3">No payments yet.</td></tr>'}</table></div>
- ${girvi.length?`<h3>Girvi</h3><div class="table-wrap"><table><tr><th>Item</th><th>Loan</th><th>Due</th><th>Status</th></tr>${girvi.map(g=>`<tr><td>${esc(g.item_description)}</td><td>${inr(g.loan_amount)}</td><td>${esc(g.due_date||"")}</td><td>${esc(g.status)}</td></tr>`).join("")}</table></div>`:""}
- ${schemes.length?`<h3>Gold Scheme</h3><div class="table-wrap"><table><tr><th>Monthly</th><th>Paid</th><th>Next Due</th><th>Status</th></tr>${schemes.map(s=>`<tr><td>${inr(s.monthly_amount)}</td><td>${s.months_paid}/${s.months_total}</td><td>${esc(s.next_due_date||"")}</td><td>${esc(s.status)}</td></tr>`).join("")}</table></div>`:""}
- <div class="toolbar"><a class="btn whatsapp" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, I am "+c.name+". I want to ask about my account balance.")}">Ask Shop on WhatsApp</a></div>
- </main>`+footer();
+ customerPage(data.customer,data.balance,data.totalPurchases,data.totalPaid,
+  (data.invoices||[]).map(i=>({no:i.invoice_no,date:String(i.created_at).slice(0,10),items:(i.items||[]).map(x=>x.description).join(", "),total:i.grand_total})),
+  (data.payments||[]).map(x=>({date:String(x.created_at).slice(0,10),mode:x.mode,amount:x.amount})),
+  (data.girvi||[]).map(g=>({item:g.item_description,loan:g.loan_amount,due:g.due_date,status:g.status})),
+  (data.schemes||[]).map(g=>({monthly:g.monthly_amount,paidMonths:g.months_paid,totalMonths:g.months_total,nextDue:g.next_due_date,status:g.status})));
 }
-const TABS=[["dashboard","Dashboard","▦"],["billing","Billing","▤"],["stock","Stock & Tags","▣"],["customers","Customers / Khata","☺"],["alerts","Alerts & WhatsApp","✉"],["girvi","Girvi / Gold Loan","◆"],["scheme","Gold Scheme","◉"],["karigar","Karigar","⚒"],["orders","Orders / Repair","✎"],["reports","Reports","▥"],["settings","Settings & Setup","⚙"]];
+const TABS=[["dashboard","Dashboard"],["billing","Billing"],["stock","Stock & Tags"],["customers","Customers / Khata"],["alerts","Alerts & WhatsApp"],["girvi","Girvi"],["scheme","Gold Scheme"],["karigar","Karigar"],["orders","Orders / Repair"],["reports","Reports"],["portfolio","Portfolio Manager"],["settings","Settings"]];
 function renderAdmin(){
  if(LIVE&&!session&&window.KJ_API.session()&&!adminLoading){
   adminLoading=true;$("#app").innerHTML=`<main class="login-wrap"><div class="notice">Loading…</div></main>`;
@@ -308,12 +322,12 @@ function renderAdmin(){
   return;
  }
  if(!session){
-  $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="loginForm">${logo()}<h2>Admin Login</h2>
-  <p class="muted">${LIVE?"Owner / staff login for "+esc(SHOP.name)+".":"Demo mode."}</p>${LIVE?"":'<div class="demo-note">Demo login — Owner: <b>owner</b> / <b>demo123</b> · Staff: <b>staff</b> / <b>demo123</b></div>'}
+  $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="loginForm">${brandBlock()}<h1>Welcome back</h1>
+  <p class="muted">Login to manage billing, stock, khata, girvi and your public store portfolio.</p>
   ${notice?`<div class="notice error">${esc(notice)}</div>`:""}
-  <div class="form" style="grid-template-columns:1fr"><div class="field"><label>${LIVE?"Email":"User ID"}</label><input name="user" required autocomplete="username" ${LIVE?'type="email"':""}></div>
-  <div class="field"><label>Password</label><input name="pass" type="password" required autocomplete="current-password"></div></div>
-  <div class="toolbar"><button class="btn gold">Login</button><a class="btn secondary" href="#/">Back to Shop</a></div></form></main>`;
+  <div class="field"><label>${LIVE?"Mobile / Email":"User ID"}</label><input name="user" required autocomplete="username" ${LIVE?'type="email"':""}></div>
+  <div class="field"><label>Password</label><input name="pass" type="password" required autocomplete="current-password"></div>
+  <div class="actions"><button class="btn gold">Login to Admin Panel</button><a class="btn" href="#/">← Back to Store Website</a></div></form></main>`;
   $("#loginForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
    if(LIVE){try{await window.KJ_API.signIn(String(f.get("user")).trim(),f.get("pass"));
      const prof=await window.KJ_API.myProfile();
@@ -324,42 +338,57 @@ function renderAdmin(){
    session={name:f.get("user")==="owner"?SHOP.owner:"Shop Staff",role:f.get("user")};sessionStorage.setItem("kj_session",JSON.stringify(session));notice="";audit("login","admin",session.role);renderAdmin()};
   return;
  }
- const views={dashboard:viewDashboard,billing:viewBilling,stock:viewStock,customers:viewCustomers,girvi:()=>viewSimple("girvi"),scheme:()=>viewSimple("scheme"),karigar:()=>viewSimple("karigar"),orders:()=>viewSimple("orders"),alerts:viewAlerts,reports:viewReports,settings:viewSettings};
+ const views={dashboard:viewDashboard,billing:viewBilling,stock:viewStock,customers:viewCustomers,girvi:()=>viewSimple("girvi"),scheme:()=>viewSimple("scheme"),karigar:()=>viewSimple("karigar"),orders:()=>viewSimple("orders"),alerts:viewAlerts,reports:viewReports,portfolio:viewPortfolio,settings:viewSettings};
  $("#app").innerHTML=`<div class="mobile-tabs">${TABS.map(t=>`<button data-tab="${t[0]}" class="${adminTab===t[0]?"active":""}">${t[1]}</button>`).join("")}<button id="logoutM">Logout</button></div>
- <div class="admin-shell"><aside class="sidebar"><a class="brand" href="#/">${logo()}<span><h1 style="font-size:19px;margin:0">${esc(SHOP.shortName)}</h1><p>Ladniya · Madhubani</p></span></a>
- <nav>${TABS.map(t=>`<button data-tab="${t[0]}" class="${adminTab===t[0]?"active":""}"><span class="ic">${t[2]}</span>${t[1]}</button>`).join("")}</nav>
- <div class="side-rate"><div class="fc-label" style="font-size:10.5px;font-weight:800;letter-spacing:.14em;color:var(--muted)">TODAY'S RATE · 22K</div>
- <div class="r">${inr(db.rates.k22)}/g</div><div class="muted" style="font-size:12.5px">Silver ${inr(db.rates.silver)}/g · ${esc(db.rates.updated)}</div>
- <button class="btn gold small" onclick="location.hash='#/'">View Store</button>
+ <div class="admin-shell"><aside class="sidebar">${brandBlock()}
+ <nav>${TABS.map(t=>`<button data-tab="${t[0]}" class="${adminTab===t[0]?"active":""}"><span class="ic">${icon(t[0])}</span>${t[1]}</button>`).join("")}</nav>
+ <div class="side-rate"><small>Today's Gold Rate · 22K</small>
+ <div class="r num">${db.rates.k22?inr(db.rates.k22)+" / g":"Not set"}</div><p>Silver ${db.rates.silver?inr(db.rates.silver)+" / g":"—"} · ${esc(db.rates.updated)}</p>
+ <button class="btn gold small" onclick="location.hash='#/'">View Store Website</button>
  <button class="btn small" id="logout">Logout</button>
  <div class="muted" style="font-size:12.5px;margin-top:8px;text-align:center">${esc(session.name)} · ${esc(session.role)}</div></div></aside>
  <main class="main">${notice?`<div class="notice ${notice.startsWith("Error")?"error":"success"}">${esc(notice)}</div>`:""}<div id="adminView"></div></main></div>`;
  $$("[data-tab]").forEach(b=>b.onclick=()=>{adminTab=b.dataset.tab;notice="";renderAdmin()});
  const doLogout=async()=>{if(LIVE)await window.KJ_API.signOut();session=null;adminLoaded=false;sessionStorage.removeItem("kj_session");renderAdmin()};
  $("#logout").onclick=doLogout;const lm=$("#logoutM");if(lm)lm.onclick=doLogout;
- views[adminTab]();
+ views[adminTab]();enhanceTables($("#adminView"));
 }
-function head(title,sub){return `<div class="page-head"><div><p class="eyebrow">${esc(SHOP.shortName)} · Admin</p><h2>${title}</h2><p class="muted" style="margin:0">${sub}</p></div></div>`}
+function head(title,sub,eyebrow,action){return `<div class="page-head"><div><p class="eyebrow">${esc(eyebrow||SHOP.shortName+" · Admin")}</p><h1>${title}</h1><p>${sub}</p></div>${action||""}</div>`}
 function viewDashboard(){
  const todayInv=db.invoices.filter(i=>i.date===today()&&!i.deleted);
  const outstanding=db.customers.filter(c=>!c.deleted).reduce((a,c)=>a+customerBalance(c.id),0);
  const low=db.stock.filter(x=>!x.deleted&&x.qty<=2), ready=db.orders.filter(o=>!o.deleted&&o.status==="ready");
- $("#adminView").innerHTML=head("Dashboard","Today at a glance.")+
- ((low.length||ready.length)?`<div class="alert-banner">⚠ ${low.length?low.length+" item(s) low on stock. ":""}${ready.length?ready.length+" repair/order(s) ready for delivery.":""}</div>`:"")+`
+ const girviOut=db.girvi.filter(g=>!g.deleted&&g.status!=="released").reduce((a,g)=>a+(Number(g.loan)||0),0);
+ const schemeDue=db.schemes.filter(g=>!g.deleted&&g.status==="active").reduce((a,g)=>a+(Number(g.monthly)||0),0);
+ const stockVal=db.stock.filter(x=>!x.deleted).reduce((a,x)=>a+x.rate*x.qty,0);
+ const days=[...Array(7)].map((_,k)=>{const d=new Date();d.setDate(d.getDate()-(6-k));const key=d.toISOString().slice(0,10);
+   return {label:d.toLocaleDateString("en-IN",{weekday:"short"}),amt:db.invoices.filter(i=>i.date===key&&!i.deleted).reduce((a,i)=>a+i.total,0),today:k===6}});
+ const maxAmt=Math.max(1,...days.map(d=>d.amt));
+ const kpi=(label,val,sub)=>`<div class="kpi"><small>${label}</small><div class="v num">${val}</div><p>${sub}</p></div>`;
+ $("#adminView").innerHTML=head("Good day, "+esc(session.name),"Sales, rates, stock, khata, girvi and scheme dues — the whole shop on one screen.","Admin · "+SHOP.shortName+", Ladniya",
+  `<button class="btn gold" onclick="document.querySelector('[data-tab=billing]').click()">+ New Bill</button>`)+
+ ((low.length||ready.length)?`<div class="alert-banner"><strong>Attention today:</strong> ${low.length?low.length+" item(s) low on stock. ":""}${ready.length?ready.length+" repair/order(s) ready for delivery.":""} <button class="btn small" onclick="document.querySelector('[data-tab=alerts]').click()">Open Alerts &amp; WhatsApp</button></div>`:"")+`
  <div class="kpis">
- <div class="kpi"><div class="muted">Today's Sales</div><div class="v">${inr(todayInv.reduce((a,i)=>a+i.total,0))}</div><div class="muted">${todayInv.length} bill(s)</div></div>
- <div class="kpi"><div class="muted">Total Khata Outstanding</div><div class="v">${inr(outstanding)}</div></div>
- <div class="kpi"><div class="muted">Stock Items</div><div class="v">${db.stock.filter(s=>!s.deleted).length}</div><div class="muted">${db.stock.filter(s=>!s.deleted&&s.qty<=2).length} low stock</div></div>
- <div class="kpi"><div class="muted">Offline Queue</div><div class="v">${db.offlineQueue.length}</div><div class="muted">${navigator.onLine?"Online":"Offline — bills will sync later"}</div></div></div>
- <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">${[["⚡","Offline billing",db.offlineQueue.length+" queued"],["☁","Backup","Reports → Download"],["✓","Mistake check","On every bill"],["▣","Phone + computer","Same live data"],["☺","Customer links","Private WhatsApp link"]].map(x=>`<div class="card" style="padding:16px"><div class="trust-icon" style="width:38px;height:38px;font-size:17px;margin-bottom:8px">${x[0]}</div><strong>${x[1]}</strong><div class="muted" style="font-size:13px">${x[2]}</div></div>`).join("")}</div>
- <div class="grid" style="margin-top:18px"><div class="card"><h3>Quick Actions</h3><div class="toolbar"><button class="btn" onclick="document.querySelector('[data-tab=billing]').click()">New Bill</button><button class="btn secondary" onclick="document.querySelector('[data-tab=alerts]').click()">Send Alerts</button><button class="btn secondary" onclick="document.querySelector('[data-tab=reports]').click()">Backup / Reports</button></div></div>
- <div class="card"><h3>Today's Rates</h3><p>24K ${inr(db.rates.k24)}/g • 22K ${inr(db.rates.k22)}/g<br>18K ${inr(db.rates.k18)}/g • Silver ${inr(db.rates.silver)}/g</p><p class="muted">Update in Settings & Setup.</p></div></div>
- <h3>Recent Bills</h3>${invoiceTable(db.invoices.filter(i=>!i.deleted).slice(-8).reverse())}`;
+ ${kpi("Today's Sales",inr(todayInv.reduce((a,i)=>a+i.total,0)),todayInv.length+" bill(s) today")}
+ ${kpi("Gold Rate 22K",db.rates.k22?inr(db.rates.k22):"Not set","per gram · Silver "+(db.rates.silver?inr(db.rates.silver)+"/g":"—"))}
+ ${kpi("Stock Value",inr(stockVal),db.stock.filter(x=>!x.deleted).length+" tagged items · "+low.length+" low")}
+ ${kpi("Khata Pending",inr(outstanding),db.customers.filter(c=>!c.deleted&&customerBalance(c.id)>0).length+" customers with balance")}
+ ${kpi("Girvi Outstanding",inr(girviOut),db.girvi.filter(g=>!g.deleted&&g.status!=="released").length+" active loans")}
+ ${kpi("Scheme Monthly Due",inr(schemeDue),db.schemes.filter(g=>!g.deleted&&g.status==="active").length+" active members")}
+ </div>
+ <div class="rel-strip">${[["bolt","Offline billing","Bill continues without internet, syncs later. Queue: "+db.offlineQueue.length],["cloud","Backup download","Compressed backup anytime from Reports."],["check","Mistake check","Weight, HSN & payment verified before billing."],["phone","Phone + computer","Same shop data on every device."],["users","Easy for staff","New staff learns billing in ~10 minutes."]].map(x=>`<div class="item">${icon(x[0])}<b>${x[1]}</b><span>${x[2]}</span></div>`).join("")}</div>
+ <div class="dash-cols"><div class="card"><h3 style="margin-top:0">Sales — last 7 days</h3><p class="muted small">Daily billed amount (latest ${LIM.pageSize} bills loaded)</p>
+ <div class="bar-chart">${days.map(d=>`<div class="bar-col"><b class="num">${d.amt?inr(d.amt):""}</b><div class="bar ${d.today?"today":""}" style="height:${Math.max(4,Math.round(d.amt/maxAmt*110))}px"></div><span>${d.label}</span></div>`).join("")}</div></div>
+ <div class="card"><h3 style="margin-top:0">Today's rates</h3>
+ ${[["Gold 24K",db.rates.k24],["Gold 22K",db.rates.k22],["Gold 18K",db.rates.k18],["Silver",db.rates.silver]].map(x=>`<div class="rate-row"><span>${x[0]}</span><b class="num">${x[1]?inr(x[1])+" / g":"Not set"}</b></div>`).join("")}
+ <div class="actions"><button class="btn gold" onclick="document.querySelector('[data-tab=settings]').click()">Update rates</button></div></div></div>
+ <h3>Recent bills</h3>${invoiceTable(db.invoices.filter(i=>!i.deleted).slice(-8).reverse())}`;
+ bindInvoiceActions();
 }
 function invoiceTable(list){
  return `<div class="table-wrap"><table><tr><th>Bill No</th><th>Date</th><th>Customer</th><th>Total</th><th>Paid</th><th>Balance</th><th>Action</th></tr>
  ${list.map(i=>`<tr><td>${esc(i.no)}</td><td>${esc(i.date)}</td><td>${esc(i.customerName)}</td><td>${inr(i.total)}</td><td>${inr(i.paid)}</td><td>${inr(Math.max(0,i.total-i.paid))}</td>
- <td><button class="btn small secondary" data-print="${i.id}">Print A4</button> <button class="btn small whatsapp" data-wa="${i.id}">WhatsApp</button></td></tr>`).join("")||'<tr><td colspan="7">No bills yet.</td></tr>'}</table></div>`;
+ <td><button class="btn small" data-print="${i.id}">Print A4</button> <button class="btn small whatsapp" data-wa="${i.id}">WhatsApp</button></td></tr>`).join("")||'<tr><td colspan="7">No bills yet.</td></tr>'}</table></div>`;
 }
 function bindInvoiceActions(root=document){
  $$("[data-print]",root).forEach(b=>b.onclick=()=>printInvoice(db.invoices.find(i=>i.id===b.dataset.print)));
@@ -373,8 +402,8 @@ function printInvoice(i){
  <div class="invoice-head"><div style="display:flex;gap:14px;align-items:center">${logo()}<div><h1>${esc(SHOP.name)}</h1>
  <div class="muted">${esc(SHOP.address)}<br>GSTIN: ${SHOP.gstin} · Mob: ${SHOP.whatsapp}, ${SHOP.mobile2}</div></div></div>
  <div class="tax-badge">TAX INVOICE</div></div>
- <p><strong>Invoice No:</strong> ${esc(i.no)} &nbsp;&nbsp; <strong>Date:</strong> ${esc(i.date)}<br>
- <strong>Name:</strong> ${esc(i.customerName)}<br><strong>Address:</strong> ${esc(i.address||"")}</p>
+ <div class="bill-boxes"><div class="bill-box"><strong>Bill To</strong><br>${esc(i.customerName)}<br>${esc(i.address||"")}${i.phone?"<br>Mob: "+esc(i.phone):""}</div>
+ <div class="bill-box"><strong>Invoice No:</strong> ${esc(i.no)}<br><strong>Date:</strong> ${esc(i.date)}<br><strong>Payment:</strong> ${esc(i.paymentMode||"")}</div></div>
  <table><tr><th>No.</th><th>Description of Goods</th><th>HSN Code</th><th>Qty</th><th>Rate</th><th>Amount</th></tr>
  ${i.items.map((x,idx)=>`<tr><td>${idx+1}</td><td>${esc(x.description)}${x.weight?`<br><small>Weight: ${x.weight} g ${esc(x.purity||"")}</small>`:""}</td><td>${esc(x.hsn)}</td><td>${x.qty}</td><td>${inr(x.rate)}</td><td>${inr(x.amount)}</td></tr>`).join("")}
  </table>
@@ -384,7 +413,7 @@ function printInvoice(i){
  <table class="totals"><tr><td>TOTAL</td><td>${inr(i.taxable)}</td></tr><tr><td>CGST</td><td>${inr(i.cgst)}</td></tr><tr><td>SGST</td><td>${inr(i.sgst)}</td></tr><tr><td>Round Off</td><td>${inr(i.round)}</td></tr><tr class="grand-row"><td>G. TOTAL</td><td>${inr(i.total)}</td></tr></table></div>
  <div style="display:flex;justify-content:space-between;gap:30px;margin-top:26px"><div class="muted" style="font-size:12.5px">Terms: Goods once sold will be exchanged as per shop policy.<br>Please check weight and purity at delivery.</div>
  <div class="sign" style="margin-top:0">Auth. Signature<br><br>For ${esc(SHOP.name)}</div></div>
- <p style="text-align:center;color:var(--gold);font-weight:700;margin:22px 0 0">Thank you for shopping with us</p>
+ <div class="thank-you">Thank you for shopping with us</div>
  </div></div>`;
  window.print();
 }
@@ -412,20 +441,36 @@ async function pushInvoice(payload){
 let billRows=[{stockId:"",description:"",hsn:"7113",qty:1,rate:0,gst:3,weight:"",purity:""}];
 function viewBilling(){
  const cust=db.customers.filter(c=>!c.deleted), stock=db.stock.filter(s=>!s.deleted&&s.qty>0);
- $("#adminView").innerHTML=head("Billing","GST bill with HSN, CGST/SGST, amount in words, A4 print and WhatsApp bill.")+`
- <form id="billForm"><div class="form">
+ $("#adminView").innerHTML=head("New Bill","Scan a tag or add items manually — metal, making, old-gold exchange and GST calculate live.","GST Billing · POS")+`
+ <form id="billForm"><div class="billing-grid"><div>
+ <div class="card"><h3 style="margin-top:0">Customer</h3><div class="form">
  <div class="field"><label>Existing Customer</label><select id="billCustomer"><option value="">New / walk-in customer</option>${cust.map(c=>`<option value="${c.id}">${esc(c.name)} — ${esc(c.phone||"")}</option>`).join("")}</select></div>
  <div class="field"><label>Customer Name *</label><input id="billName" required></div>
  <div class="field"><label>Mobile / WhatsApp</label><input id="billPhone" inputmode="tel"></div>
  <div class="field"><label>Address</label><input id="billAddress"></div>
- <div class="field"><label>Payment Mode</label><select id="billMode"><option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option><option value="credit">Credit / Khata</option><option value="mixed">Mixed</option></select></div>
- <div class="field"><label>Amount Paid Now (₹)</label><input id="billPaid" type="number" min="0" step="0.01" value="0"></div>
- </div>
- <h3>Items</h3><div id="billRows"></div>
- <div class="toolbar"><button type="button" class="btn secondary small" id="addRow">+ Add Item</button>
- <label><input type="checkbox" id="simulateOffline"> Simulate offline (test sync queue)</label></div>
+ </div></div>
+ <h3>Add item</h3><div id="billRows"></div>
+ <div class="toolbar"><button type="button" class="btn small" id="addRow">+ Add Item</button>
+ <label style="text-transform:none;letter-spacing:0;font-size:13px"><input type="checkbox" id="simulateOffline" style="width:auto;min-height:0"> Simulate offline (test sync queue)</label></div>
+ <div class="card"><h3 style="margin-top:0">Old gold exchange</h3><div class="form">
+ <div class="field"><label>Old Gold Weight (g)</label><input id="oldWeight" type="number" min="0" step="0.001" value="0"></div>
+ <div class="field"><label>Exchange Rate (₹/g)</label><input id="oldRate" type="number" min="0" step="0.01" value="0"></div></div>
+ <p class="muted small">Set weight to 0 if there is no exchange. Exchange is recorded as a line on the bill.</p></div>
+ <div class="card" style="margin-top:16px"><h3 style="margin-top:0">Split payment</h3><div class="form">
+ <div class="field"><label>Cash ₹</label><input id="payCash" type="number" min="0" step="0.01" value="0"></div>
+ <div class="field"><label>UPI ₹</label><input id="payUpi" type="number" min="0" step="0.01" value="0"></div>
+ <div class="field"><label>Card ₹</label><input id="payCard" type="number" min="0" step="0.01" value="0"></div></div>
+ <input type="hidden" id="billPaid" value="0"><input type="hidden" id="billMode" value="credit">
+ <p class="muted small">Paid now and balance to khata are shown in the summary. Leave all zero for full khata.</p></div>
+ </div><div>
  <div class="invoice-preview" id="billSummary"></div>
- <div class="toolbar"><button class="btn gold">Save Bill</button><span class="muted">Mistake-check runs before saving. Balance goes to khata automatically.</span></div></form>
+ <div class="actions"><button class="btn gold">Save Bill</button><button type="button" class="btn navy" id="previewBill">Preview Invoice</button>
+ <button type="button" class="btn" id="downloadBill">Download Invoice</button><button type="button" class="btn whatsapp" id="waBill">WhatsApp Bill</button></div>
+ <div class="check-box" id="mistakeCheck"></div>
+ <div class="link-box"><small>Customer's private account link</small><div class="url" id="custLinkUrl">${esc(location.host)}/#/c/…</div>
+ <p>This link goes with the WhatsApp bill. The customer opens it — no login — and sees balance, purchases, payments, girvi and scheme.</p>
+ <div class="btns"><button type="button" class="btn small" id="copyCustLink">Copy Link</button></div></div>
+ </div></div></form>
  <h3>Recent Bills</h3>${invoiceTable(db.invoices.filter(i=>!i.deleted).slice(-10).reverse())}`;
  const rowsEl=$("#billRows");
  function drawRows(){
@@ -445,30 +490,61 @@ function viewBilling(){
   $$("[data-delrow]",rowsEl).forEach(b=>b.onclick=()=>{billRows.splice(+b.dataset.delrow,1);drawRows();summary()});
   summary();
  }
+ function paidNow(){const cash=Number($("#payCash").value)||0,upi=Number($("#payUpi").value)||0,card=Number($("#payCard").value)||0;
+  const paid=cash+upi+card;$("#billPaid").value=paid;
+  $("#billMode").value=paid===0?"credit":(cash&&!upi&&!card)?"cash":(upi&&!cash&&!card)?"upi":(card&&!cash&&!upi)?"card":"mixed";
+  return paid}
  function calc(){
   let taxable=0,cgst=0,sgst=0;
   const items=billRows.map(r=>{const amount=(Number(r.qty)||0)*(Number(r.rate)||0);const tax=amount*(Number(r.gst)||0)/100;taxable+=amount;cgst+=tax/2;sgst+=tax/2;
    return {...r,qty:Number(r.qty),rate:Number(r.rate),gst:Number(r.gst),amount}});
+  const ow=Number($("#oldWeight").value)||0,orate=Number($("#oldRate").value)||0,exchange=ow*orate;
+  if(exchange>0){items.push({stockId:"",description:"Old gold exchange",hsn:"7113",qty:ow,rate:-orate,gst:0,weight:ow,purity:"",amount:-exchange});taxable-=exchange}
   const raw=taxable+cgst+sgst,total=Math.round(raw);
-  return {items,taxable,cgst,sgst,round:total-raw,total};
+  return {items,taxable,cgst,sgst,round:total-raw,total,exchange};
  }
- function summary(){const c=calc(),paid=Number($("#billPaid").value)||0;
-  $("#billSummary").innerHTML=`<strong>Taxable:</strong> ${inr(c.taxable)} &nbsp; <strong>CGST:</strong> ${inr(c.cgst)} &nbsp; <strong>SGST:</strong> ${inr(c.sgst)} &nbsp; <strong>Round Off:</strong> ${inr(c.round)}<br>
-  <div class="grand"><span>G. TOTAL</span><span>${inr(c.total)}</span></div><br>
-  <span class="muted">${esc(amountWords(c.total))} • Balance after payment: ${inr(Math.max(0,c.total-paid))}</span>`}
- $("#billPaid").oninput=summary;
- $("#billCustomer").onchange=e=>{const c=db.customers.find(x=>x.id===e.target.value);if(c){$("#billName").value=c.name;$("#billPhone").value=c.phone||"";$("#billAddress").value=c.address||""}};
- $("#addRow").onclick=()=>{billRows.push({stockId:"",description:"",hsn:"7113",qty:1,rate:0,gst:3,weight:"",purity:""});drawRows()};
- drawRows(); bindInvoiceActions();
- $("#billForm").onsubmit=e=>{e.preventDefault();const c=calc(),paid=Number($("#billPaid").value)||0;
-  const errors=[];
+ function billErrors(c,paid){const errors=[];
   if(!$("#billName").value.trim())errors.push("Customer name is required.");
-  c.items.forEach((r,i)=>{if(!r.description.trim())errors.push(`Item ${i+1}: description missing.`);
+  billRows.forEach((r,i)=>{if(!String(r.description).trim())errors.push(`Item ${i+1}: description missing.`);
    if(!/^\d{4,8}$/.test(String(r.hsn)))errors.push(`Item ${i+1}: HSN must be 4-8 digits.`);
-   if(!(r.qty>0))errors.push(`Item ${i+1}: qty must be more than 0.`);
-   if(!(r.rate>0))errors.push(`Item ${i+1}: rate must be more than 0.`);
-   if(r.stockId){const s=db.stock.find(x=>x.id===r.stockId);if(s&&r.qty>s.qty)errors.push(`Item ${i+1}: only ${s.qty} in stock.`)}});
+   if(!(Number(r.qty)>0))errors.push(`Item ${i+1}: qty must be more than 0.`);
+   if(!(Number(r.rate)>0))errors.push(`Item ${i+1}: rate must be more than 0.`);
+   if(r.stockId){const st=db.stock.find(x=>x.id===r.stockId);if(st&&Number(r.qty)>st.qty)errors.push(`Item ${i+1}: only ${st.qty} in stock.`)}});
   if(paid<0||paid>c.total)errors.push("Amount paid cannot be more than bill total.");
+  return errors}
+ function summary(){const c=calc(),paid=paidNow();
+  $("#billSummary").innerHTML=`<p class="eyebrow">${esc(SHOP.shortName)}</p><h3 style="margin:0 0 10px">Tax Invoice Summary</h3>
+  <div class="tot-row"><span>Metal + making</span><b class="num">${inr(c.taxable+c.exchange)}</b></div>
+  ${c.exchange?`<div class="tot-row"><span>Less: old gold exchange</span><b class="num">− ${inr(c.exchange)}</b></div>`:""}
+  <div class="tot-row"><span>Taxable value</span><b class="num">${inr(c.taxable)}</b></div>
+  <div class="tot-row"><span>CGST</span><b class="num">${inr(c.cgst)}</b></div>
+  <div class="tot-row"><span>SGST</span><b class="num">${inr(c.sgst)}</b></div>
+  <div class="tot-row"><span>Round off</span><b class="num">${inr(c.round)}</b></div>
+  <div class="tot-row grand"><span>Total payable</span><span class="num">${inr(c.total)}</span></div>
+  <div class="tot-row"><span>Paid now</span><b class="num">${inr(paid)}</b></div>
+  <div class="tot-row"><span>Balance to khata</span><b class="num">${inr(Math.max(0,c.total-paid))}</b></div>
+  <p class="muted small">${esc(amountWords(c.total))}</p>`;
+  const errs=billErrors(c,paid);
+  $("#mistakeCheck").innerHTML=`<h3>Mistake check <span class="muted small">— verified before the bill is made</span></h3>`+
+   (errs.length?errs.map(e=>`<div class="check-row bad"><span class="check-dot bad">!</span>${esc(e)}</div>`).join("")
+    :`<div class="check-row ok"><span class="check-dot ok">✓</span>Customer, items, HSN, qty, rate and payment look correct.</div>`);
+  const sel=db.customers.find(x=>x.id===$("#billCustomer").value);
+  $("#custLinkUrl").textContent=sel?customerLink(sel):location.host+"/#/c/… (created on save)";}
+ function draftInvoice(){const c=calc(),paid=paidNow();
+  return {no:"KJ-"+db.invoiceSeq,date:today(),customerName:$("#billName").value.trim()||"Customer",phone:$("#billPhone").value.trim(),
+   address:$("#billAddress").value.trim(),items:c.items,taxable:c.taxable,cgst:c.cgst,sgst:c.sgst,round:c.round,total:c.total,paid,paymentMode:$("#billMode").value}}
+ ["#payCash","#payUpi","#payCard","#oldWeight","#oldRate","#billName"].forEach(sel=>$(sel).oninput=summary);
+ $("#billCustomer").onchange=e=>{const c=db.customers.find(x=>x.id===e.target.value);if(c){$("#billName").value=c.name;$("#billPhone").value=c.phone||"";$("#billAddress").value=c.address||""}summary()};
+ $("#addRow").onclick=()=>{billRows.push({stockId:"",description:"",hsn:"7113",qty:1,rate:0,gst:3,weight:"",purity:""});drawRows()};
+ $("#previewBill").onclick=()=>printInvoice(draftInvoice());
+ $("#downloadBill").onclick=()=>printInvoice(draftInvoice());
+ $("#waBill").onclick=()=>{const i=draftInvoice();window.open(waLink(i.phone,`Namaste ${i.customerName}, your bill at ${SHOP.name} is ${inr(i.total)}. Paid: ${inr(i.paid)}. Balance: ${inr(Math.max(0,i.total-i.paid))}. Thank you.`),"_blank")};
+ $("#copyCustLink").onclick=async()=>{const sel=db.customers.find(x=>x.id===$("#billCustomer").value);
+  if(!sel){toast("Select an existing customer, or save the bill first");return}
+  await navigator.clipboard.writeText(customerLink(sel));toast("Customer link copied")};
+ drawRows(); bindInvoiceActions();
+ $("#billForm").onsubmit=e=>{e.preventDefault();const c=calc(),paid=paidNow();
+  const errors=billErrors(c,paid);
   if(errors.length){notice="Error: "+errors.join(" ");renderAdmin();return}
   let custId=$("#billCustomer").value;
   const newCust=!custId?{id:uid("c"),name:$("#billName").value.trim(),phone:$("#billPhone").value.trim(),address:$("#billAddress").value.trim(),token:token(),deleted:false}:null;
@@ -498,7 +574,7 @@ function viewBilling(){
 
 function viewStock(){
  const list=db.stock.slice(0,LIM.pageSize); // paginated in production; never full table
- $("#adminView").innerHTML=head("Stock","Gold, silver, diamond and bartan stock. Deleted items can be restored.")+`
+ $("#adminView").innerHTML=head("Stock & QR Tags","Every piece has its own tag with weight, purity and HUID. Deleted items can be restored.","Inventory")+((db.stock.some(x=>!x.deleted&&!x.huid&&x.category==="gold"))?`<div class="alert-banner"><strong>Stock alerts:</strong> ${db.stock.filter(x=>!x.deleted&&!x.huid&&x.category==="gold").length} gold tag(s) missing HUID.</div>`:"")+`
  <form id="stockForm" class="card"><h3>Add Stock Item</h3><div class="form">
  <div class="field"><label>Name *</label><input name="name" required></div>
  <div class="field"><label>Category</label><select name="category"><option value="gold">Gold</option><option value="silver">Silver</option><option value="diamond">Diamond</option><option value="utensil">Utensil / Bartan</option><option value="other">Other</option></select></div>
@@ -510,11 +586,11 @@ function viewStock(){
  <div class="field"><label>Qty</label><input name="qty" type="number" step="0.001" min="0" value="1"></div>
  <div class="field"><label>Rate (₹)</label><input name="rate" type="number" step="0.01" min="0" required></div>
  <div class="field"><label>GST %</label><input name="gst" type="number" step="0.01" value="3"></div></div>
- <div class="toolbar"><button class="btn">Add Item</button></div></form>
+ <div class="toolbar"><button class="btn gold">+ Add Item</button></div></form><p class="muted small">Showing latest ${LIM.pageSize} items.</p>
  <div class="toolbar"><input type="search" id="stockSearch" placeholder="Search stock..."></div>
  <div class="table-wrap"><table><tr><th>SKU</th><th>Item</th><th>Category</th><th>Purity / HUID</th><th>Weight</th><th>Qty</th><th>Rate</th><th>Status</th><th>Action</th></tr>
  ${list.map(s=>`<tr data-search="${esc((s.name+" "+s.sku+" "+s.category).toLowerCase())}"><td>${esc(s.sku||"-")}</td><td>${esc(s.name)}</td><td>${esc(s.category)}</td><td>${esc(s.purity||"-")} ${esc(s.huid||"")}</td><td>${s.weight||"-"}</td><td>${s.qty} ${s.qty<=2&&!s.deleted?'<span class="badge warn">Low</span>':""}</td><td>${inr(s.rate)}</td><td>${s.deleted?'<span class="badge bad">Deleted</span>':'<span class="badge ok">Active</span>'}</td>
- <td>${s.deleted?`<button class="btn small secondary" data-restore="${s.id}">Restore</button>`:`<button class="btn small danger" data-softdel="${s.id}">Delete</button>`}</td></tr>`).join("")}</table></div>`;
+ <td>${s.deleted?`<button class="btn small" data-restore="${s.id}">Restore</button>`:`<button class="btn small danger" data-softdel="${s.id}">Delete</button>`}</td></tr>`).join("")}</table></div>`;
  $("#stockForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
   const item={id:uid("s"),...f,weight:Number(f.weight)||0,qty:Number(f.qty)||0,rate:Number(f.rate)||0,gst:Number(f.gst)||0,deleted:false};
   if(LIVE){try{await window.KJ_API.insert("stock_items",{sku:item.sku||null,name:item.name,category:item.category,purity:item.purity||null,huid:item.huid||null,hsn:item.hsn||"7113",weight_grams:item.weight||null,qty:item.qty,rate:item.rate,gst_percent:item.gst});
@@ -530,19 +606,21 @@ function viewStock(){
 }
 function viewCustomers(){
  const list=db.customers.filter(c=>!c.deleted).slice(0,LIM.pageSize); // paginated in production
- $("#adminView").innerHTML=head("Customers / Khata","Udhaar balance, payments and private account link for every customer.")+`
+ $("#adminView").innerHTML=head("Customer Khata","Credit, part-payments and balance with due dates. Send a WhatsApp reminder in one tap.","Customers")+`
  <form id="custForm" class="card"><h3>Add Customer</h3><div class="form">
  <div class="field"><label>Name *</label><input name="name" required></div><div class="field"><label>WhatsApp Mobile</label><input name="phone"></div>
  <div class="field"><label>Address</label><input name="address"></div></div><div class="toolbar"><button class="btn">Add Customer</button></div></form>
- <div class="table-wrap" style="margin-top:18px"><table><tr><th>Customer</th><th>Mobile</th><th>Udhaar Balance</th><th>Private Link</th><th>Receive Payment</th></tr>
- ${list.map(c=>`<tr><td><strong>${esc(c.name)}</strong><br><span class="muted">${esc(c.address||"")}</span></td><td>${esc(c.phone||"-")}</td><td><strong>${inr(customerBalance(c.id))}</strong></td>
- <td><button class="btn small secondary" data-copy="${c.id}">Copy Link</button> <a class="btn small gold" href="#/c/${c.token}">Open</a><br><button class="btn small whatsapp" data-sendlink="${c.id}">Send on WhatsApp</button></td>
- <td><form data-pay="${c.id}" style="display:flex;gap:6px"><input name="amount" type="number" min="1" step="0.01" placeholder="₹" style="width:110px;padding:9px;border:1px solid #d0d5dd;border-radius:9px"><button class="btn small">Receive</button></form></td></tr>`).join("")}</table></div>`;
+ <div class="card" style="margin-top:18px"><p class="muted">Total pending <strong class="num">${inr(list.reduce((a,c)=>a+customerBalance(c.id),0))}</strong></p>
+ ${list.map(c=>`<div class="cust"><div class="avatar">${esc(c.name.split(" ").map(w=>w[0]).slice(0,2).join("").toUpperCase())}</div>
+ <div class="grow"><b>${esc(c.name)}</b><span>${esc(c.phone||"-")} · ${esc(c.address||"")}</span>
+ <div class="toolbar" style="margin:8px 0 0"><button class="btn small" data-copy="${c.id}">Copy Link</button><a class="btn small gold" href="#/c/${c.token}">Open</a><button class="btn small whatsapp" data-sendlink="${c.id}">Send on WhatsApp</button></div></div>
+ <div class="bal"><span>Udhaar balance</span><b class="num">${inr(customerBalance(c.id))}</b>
+ <form data-pay="${c.id}" style="display:flex;gap:6px;margin-top:8px"><input name="amount" type="number" min="1" step="0.01" placeholder="₹" style="width:110px"><button class="btn small gold">Receive</button></form></div></div>`).join("")||'<p class="muted">No customers yet.</p>'}</div>`;
  $("#custForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
   if(LIVE){try{await window.KJ_API.insert("customers",{name:f.name,phone:f.phone||null,address:f.address||null});
    audit("create","customer",f.name);await refreshAdmin("Customer added with private account link.")}catch(err){notice="Error: "+err.message;renderAdmin()}return}
   const c={id:uid("c"),...f,token:token(),deleted:false};db.customers.push(c);audit("create","customer",c.name);notice="Customer added with private account link.";save();renderAdmin()};
- $$("[data-copy]").forEach(b=>b.onclick=async()=>{const c=db.customers.find(x=>x.id===b.dataset.copy);await navigator.clipboard.writeText(customerLink(c));notice="Customer link copied.";renderAdmin()});
+ $$("[data-copy]").forEach(b=>b.onclick=async()=>{const c=db.customers.find(x=>x.id===b.dataset.copy);await navigator.clipboard.writeText(customerLink(c));toast("Customer link copied")});
  $$("[data-sendlink]").forEach(b=>b.onclick=()=>{const c=db.customers.find(x=>x.id===b.dataset.sendlink);
   window.open(waLink(c.phone,`Namaste ${c.name}, your account with ${SHOP.name}: balance ${inr(customerBalance(c.id))}. View details: ${customerLink(c)}`)," _blank".trim())});
  $$("[data-pay]").forEach(f=>f.onsubmit=async e=>{e.preventDefault();const amount=Number(new FormData(f).get("amount"));
@@ -554,29 +632,37 @@ function viewCustomers(){
   audit("payment","customer",f.dataset.pay,inr(amount));notice="Payment received and khata updated.";save();renderAdmin()});
 }
 const SIMPLE={
- girvi:{title:"Girvi",sub:"Mortgage items, loan amount, interest and due date.",key:"girvi",
+ girvi:{title:"Girvi / Pledge Loans",eyebrow:"Gold Loan",sub:"Pledged items with loan amount and due date. Interest is calculated by the day.",key:"girvi",
   fields:[["customerName","Customer Name","text"],["item","Item Description","text"],["weight","Weight (g)","number"],["loan","Loan Amount (₹)","number"],["interest","Interest % / month","number"],["due","Due Date","date"]],
   cols:[["customerName","Customer"],["item","Item"],["weight","Weight"],["loan","Loan",inr],["interest","Interest %"],["due","Due"],["status","Status"]]},
- scheme:{title:"Gold Scheme",sub:"Monthly gold savings scheme instalments.",key:"schemes",
+ scheme:{title:"Gold Scheme / Kitty",eyebrow:"Gold Savings",sub:"Monthly schemes — instalments, missed months, maturity and redemption at billing.",key:"schemes",
   fields:[["customerName","Customer Name","text"],["monthly","Monthly Amount (₹)","number"],["totalMonths","Total Months","number"],["paidMonths","Paid Months","number"],["nextDue","Next Due","date"]],
   cols:[["customerName","Customer"],["monthly","Monthly",inr],["paidMonths","Paid Months"],["totalMonths","Total Months"],["nextDue","Next Due"],["status","Status"]]},
- karigar:{title:"Karigar",sub:"Gold given to karigar, weight received and making amount.",key:"karigar",
+ karigar:{title:"Karigar Accounts",eyebrow:"Workshop",sub:"Gold given and received, wastage per job, labour due — see exactly who holds how much gold.",key:"karigar",
   fields:[["name","Karigar Name","text"],["work","Work Description","text"],["weightGiven","Weight Given (g)","number"],["weightReceived","Weight Received (g)","number"],["amount","Making Amount (₹)","number"],["due","Due Date","date"]],
   cols:[["name","Karigar"],["work","Work"],["weightGiven","Given (g)"],["weightReceived","Received (g)"],["amount","Amount",inr],["due","Due"],["status","Status"]]},
- orders:{title:"Orders / Repair",sub:"Customer orders, repair jobs, advance and ready status.",key:"orders",
+ orders:{title:"Orders / Repair Tracking",eyebrow:"Orders & Repairs",sub:"Custom orders with advance, repairs with delivery dates.",key:"orders",
   fields:[["customerName","Customer Name","text"],["phone","Mobile","text"],["item","Item / Repair","text"],["advance","Advance (₹)","number"],["estimate","Estimate (₹)","number"],["due","Due Date","date"]],
   cols:[["customerName","Customer"],["phone","Mobile"],["item","Item"],["advance","Advance",inr],["estimate","Estimate",inr],["due","Due"],["status","Status"]]}
 };
 function viewSimple(kind){
  const cfg=SIMPLE[kind],list=db[cfg.key].slice(0,LIM.pageSize); // paginated in production
- $("#adminView").innerHTML=head(cfg.title,cfg.sub)+`
+ $("#adminView").innerHTML=head(cfg.title,cfg.sub,cfg.eyebrow||cfg.title)+`
  <form id="simpleForm" class="card"><h3>Add ${cfg.title}</h3><div class="form">
  ${cfg.fields.map(f=>`<div class="field"><label>${f[1]}</label><input name="${f[0]}" type="${f[2]}" ${f[2]==="number"?'step="0.01" min="0"':""}></div>`).join("")}
  <div class="field"><label>Status</label><select name="status">${kind==="orders"?'<option>received</option><option>in_progress</option><option>ready</option><option>delivered</option>':kind==="karigar"?'<option>given</option><option>in_progress</option><option>received</option><option>paid</option>':'<option>active</option><option>released</option><option>overdue</option>'}</select></div></div>
  <div class="toolbar"><button class="btn">Add</button></div></form>
  <div class="table-wrap" style="margin-top:18px"><table><tr>${cfg.cols.map(c=>`<th>${c[1]}</th>`).join("")}<th>Action</th></tr>
  ${list.map(r=>`<tr>${cfg.cols.map(c=>`<td>${c[2]?c[2](r[c[0]]):esc(r[c[0]]??"-")}</td>`).join("")}
- <td>${r.deleted?`<button class="btn small secondary" data-r="${r.id}">Restore</button>`:`<button class="btn small danger" data-d="${r.id}">Delete</button>`}</td></tr>`).join("")||`<tr><td colspan="${cfg.cols.length+1}">No records yet.</td></tr>`}</table></div>`;
+ <td>${r.deleted?`<button class="btn small" data-r="${r.id}">Restore</button>`:`<button class="btn small danger" data-d="${r.id}">Delete</button>`}</td></tr>`).join("")||`<tr><td colspan="${cfg.cols.length+1}">No records yet.</td></tr>`}</table></div>
+ ${kind==="girvi"?`<div class="card" style="margin-top:18px"><h3 style="margin-top:0">Interest calculator</h3><div class="form">
+ <div class="field"><label>Loan Amount ₹</label><input id="giLoan" type="number" min="0" value="50000"></div>
+ <div class="field"><label>Interest % / Month</label><input id="giRate" type="number" min="0" step="0.01" value="2"></div>
+ <div class="field"><label>Days</label><input id="giDays" type="number" min="0" value="30"></div></div>
+ <p>Interest (by day): <b id="giInterest">—</b><br>Release amount: <b id="giRelease">—</b></p></div>`:""}`;
+ if(kind==="girvi"){const calcGi=()=>{const loan=Number($("#giLoan").value)||0,rate=Number($("#giRate").value)||0,days=Number($("#giDays").value)||0;
+   const interest=loan*rate/100*days/30;$("#giInterest").textContent=inr(interest);$("#giRelease").textContent=inr(loan+interest)};
+  ["#giLoan","#giRate","#giDays"].forEach(sel=>$(sel).oninput=calcGi);calcGi()}
  const LIVE_TABLE={girvi:"girvi",scheme:"gold_schemes",karigar:"karigar_jobs",orders:"orders_repairs"};
  const toRow=f=>kind==="girvi"?{customer_name:f.customerName,item_description:f.item,weight_grams:f.weight||null,loan_amount:f.loan,interest_percent_monthly:f.interest||null,due_date:f.due||null,status:f.status}
   :kind==="scheme"?{customer_name:f.customerName,monthly_amount:f.monthly,months_total:f.totalMonths,months_paid:f.paidMonths,next_due_date:f.nextDue||null,status:f.status}
@@ -595,35 +681,45 @@ function viewSimple(kind){
 }
 function viewAlerts(){
  const alerts=[];
- db.customers.filter(c=>!c.deleted&&customerBalance(c.id)>0).forEach(c=>alerts.push({type:"Khata Due",who:c.name,phone:c.phone,msg:`Namaste ${c.name}, your balance at ${SHOP.name} is ${inr(customerBalance(c.id))}. Account link: ${customerLink(c)}`}));
- db.schemes.filter(s=>!s.deleted&&s.status==="active").forEach(s=>{const c=db.customers.find(x=>x.id===s.customerId);alerts.push({type:"Scheme Instalment",who:s.customerName,phone:c&&c.phone,msg:`Namaste ${s.customerName}, your gold scheme instalment of ${inr(s.monthly)} is due on ${s.nextDue}.`})});
- db.girvi.filter(g=>!g.deleted&&g.status==="active").forEach(g=>{const c=db.customers.find(x=>x.id===g.customerId);alerts.push({type:"Girvi Interest / Due",who:g.customerName,phone:c&&c.phone,msg:`Namaste ${g.customerName}, reminder for girvi item (${g.item}), loan ${inr(g.loan)}, due ${g.due}.`})});
- db.orders.filter(o=>!o.deleted&&o.status==="ready").forEach(o=>alerts.push({type:"Repair Ready",who:o.customerName,phone:o.phone,msg:`Namaste ${o.customerName}, your item (${o.item}) is ready at ${SHOP.name}.`}));
- db.stock.filter(s=>!s.deleted&&s.qty<=2).forEach(s=>alerts.push({type:"Low Stock (Shop Only)",who:SHOP.owner,phone:SHOP.whatsapp,msg:`Low stock alert: ${s.name} only ${s.qty} left.`}));
- alerts.push({type:"Daily Rate (Shop Only)",who:SHOP.owner,phone:SHOP.whatsapp,msg:`Today's rates — 24K ${inr(db.rates.k24)}/g, 22K ${inr(db.rates.k22)}/g, 18K ${inr(db.rates.k18)}/g, Silver ${inr(db.rates.silver)}/g.`});
- $("#adminView").innerHTML=head("Alerts & WhatsApp","Free click-to-chat alerts. Automatic WhatsApp API is a paid add-on (per-message cost, approved number).")+
- `<div class="billing-grid"><div class="grid" style="grid-template-columns:1fr">${alerts.map((a,i)=>`<div class="card alert-card ${i===0?"selected":""}" data-alert="${i}"><span class="badge ${a.type.includes("Shop Only")?"warn":"ok"}">${esc(a.type)}</span><h3>${esc(a.who)}</h3><p class="muted" style="white-space:pre-wrap">${esc(a.msg)}</p>
- <a class="btn small whatsapp" target="_blank" rel="noopener" href="${waLink(a.phone,a.msg)}">Send on WhatsApp</a></div>`).join("")}</div>
- <div><div class="wa-phone"><div class="wa-head">${esc(SHOP.shortName)}</div><div class="wa-chat"><div class="wa-bubble" id="waPreview">${esc(alerts[0]?alerts[0].msg:"No alerts right now.")}</div></div></div>
- <div class="card" style="margin-top:16px"><h3 style="margin-top:0">How sending works</h3><p class="muted" style="margin:0">Tap an alert to preview. <strong>Send on WhatsApp</strong> opens WhatsApp with the message ready — free click-to-chat. Automatic WhatsApp API sending is a paid add-on.</p></div></div></div>`;
+ db.customers.filter(c=>!c.deleted&&customerBalance(c.id)>0).forEach(c=>alerts.push({scope:"customer",icon:"customers",tone:"amber",type:"Khata Due",who:c.name,phone:c.phone,msg:`Namaste ${c.name}, your balance at ${SHOP.name} is ${inr(customerBalance(c.id))}. Account link: ${customerLink(c)}`}));
+ db.schemes.filter(s=>!s.deleted&&s.status==="active").forEach(s=>{const c=db.customers.find(x=>x.id===s.customerId);alerts.push({scope:"customer",icon:"scheme",tone:"gold",type:"Scheme Instalment",who:s.customerName,phone:c&&c.phone,msg:`Namaste ${s.customerName}, your gold scheme instalment of ${inr(s.monthly)} is due on ${s.nextDue}.`})});
+ db.girvi.filter(g=>!g.deleted&&g.status==="active").forEach(g=>{const c=db.customers.find(x=>x.id===g.customerId);alerts.push({scope:"customer",icon:"girvi",tone:"red",type:"Girvi Interest / Due",who:g.customerName,phone:c&&c.phone,msg:`Namaste ${g.customerName}, reminder for girvi item (${g.item}), loan ${inr(g.loan)}, due ${g.due}.`})});
+ db.orders.filter(o=>!o.deleted&&o.status==="ready").forEach(o=>alerts.push({scope:"customer",icon:"check",tone:"green",type:"Repair Ready",who:o.customerName,phone:o.phone,msg:`Namaste ${o.customerName}, your item (${o.item}) is ready at ${SHOP.name}.`}));
+ db.stock.filter(s=>!s.deleted&&s.qty<=2).forEach(s=>alerts.push({scope:"shop",icon:"stock",tone:"amber",type:"Low Stock (Shop Only)",who:SHOP.owner,phone:SHOP.whatsapp,msg:`Low stock alert: ${s.name} only ${s.qty} left.`}));
+ alerts.push({scope:"shop",icon:"reports",tone:"gold",type:"Daily Rate (Shop Only)",who:SHOP.owner,phone:SHOP.whatsapp,msg:`Today's rates — 24K ${inr(db.rates.k24)}/g, 22K ${inr(db.rates.k22)}/g, 18K ${inr(db.rates.k18)}/g, Silver ${inr(db.rates.silver)}/g.`});
+ $("#adminView").innerHTML=head("Alerts & Reminders","Everything that needs attention today — khata dues, scheme instalments, girvi interest, ready orders, low stock and the daily rate. Tap an alert to preview the exact WhatsApp message, then send it free with one tap.","Alerts & WhatsApp",`<span class="badge ok">Click-to-chat: Free</span>`)+
+ `<div class="chips" id="alertChips">${[["all","All alerts"],["customer","Send to customers"],["shop","Shop only"]].map((c,i)=>`<button class="chip ${i===0?"active":""}" data-scope="${c[0]}">${c[1]}</button>`).join("")}</div>
+ <div class="billing-grid"><div>${alerts.map((a,i)=>`<div class="alert-card ${i===0?"selected":""}" data-alert="${i}" data-scope="${a.scope}">
+ <div class="alert-ic ${a.tone}">${icon(a.icon)}</div><div class="grow"><b class="title">${esc(a.type)} · ${esc(a.who)}</b><p>${esc(a.msg)}</p></div>
+ <div class="btns"><a class="btn small whatsapp" target="_blank" rel="noopener" href="${waLink(a.phone,a.msg)}">Send on WhatsApp</a></div></div>`).join("")}</div>
+ <div><div class="wa-phone"><div class="wa-head"><div class="avatar">KJ</div><div><b>${esc(SHOP.shortName)}</b><span>online · WhatsApp preview</span></div></div>
+ <div class="wa-chat"><div class="wa-bubble"><span id="waPreview">${esc(alerts[0]?alerts[0].msg:"No alerts right now.")}</span><span class="time">${new Date().toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"})}</span></div></div>
+ <div class="wa-note">This is exactly what the customer receives. The message opens in your shop's WhatsApp — you just press send. No per-message charge.</div></div>
+ <div class="card" style="margin-top:16px"><h3 style="margin-top:0">How sending works</h3>
+ <p class="muted"><strong>Free (included):</strong> click-to-chat from the shop's own WhatsApp number — bill, khata reminder, scheme due, order ready, rate update.</p>
+ <p class="muted" style="margin:0"><strong>Paid add-on (later):</strong> fully automatic sending via WhatsApp Business API — messages go by themselves, but WhatsApp charges per message. Enable only if the shop wants it.</p></div></div></div>`;
  $$("[data-alert]").forEach(c=>c.onclick=()=>{$$("[data-alert]").forEach(x=>x.classList.remove("selected"));c.classList.add("selected");
   const a=alerts[+c.dataset.alert];const pv=$("#waPreview");if(pv)pv.textContent=a.msg});
+ $$("#alertChips .chip").forEach(ch=>ch.onclick=()=>{$$("#alertChips .chip").forEach(x=>x.classList.remove("active"));ch.classList.add("active");
+  $$("[data-alert]").forEach(card=>card.style.display=(ch.dataset.scope==="all"||card.dataset.scope===ch.dataset.scope)?"":"none")});
 }
 function download(name,content,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
 function viewReports(){
  const inv=db.invoices.filter(i=>!i.deleted);
  const gst=inv.reduce((a,i)=>a+i.cgst+i.sgst,0);
- $("#adminView").innerHTML=head("Reports","Sales, GST, khata, stock value, backup and restore.")+`
- <div class="kpis"><div class="kpi"><div class="muted">Total Sales</div><div class="v">${inr(LIVE&&db.totals?db.totals.sales:inv.reduce((a,i)=>a+i.total,0))}</div></div>
- <div class="kpi"><div class="muted">GST Collected</div><div class="v">${inr(LIVE&&db.totals?db.totals.gst:gst)}</div></div>
- <div class="kpi"><div class="muted">Khata Outstanding</div><div class="v">${inr(db.customers.reduce((a,c)=>a+customerBalance(c.id),0))}</div></div>
- <div class="kpi"><div class="muted">Stock Value (rate × qty)</div><div class="v">${inr(db.stock.filter(s=>!s.deleted).reduce((a,s)=>a+s.rate*s.qty,0))}</div></div></div>
- <div class="card"><h3>Backup & Restore</h3><p class="muted">Download a full backup file now. After handover, daily backup connects to the owner's Google Drive (30-day retention). Restore is tested before handover.</p>
+ $("#adminView").innerHTML=head("Day Book, GST & Stock Value","CA-ready summaries from loaded bills — sales, GST, khata and stock value.","Reports")+`
+ <div class="kpis"><div class="kpi"><small>Total Sales</small><div class="v num">${inr(LIVE&&db.totals?db.totals.sales:inv.reduce((a,i)=>a+i.total,0))}</div></div>
+ <div class="kpi"><small>GST Collected</small><div class="v num">${inr(LIVE&&db.totals?db.totals.gst:gst)}</div></div>
+ <div class="kpi"><small>Khata Outstanding</small><div class="v num">${inr(db.customers.reduce((a,c)=>a+customerBalance(c.id),0))}</div></div>
+ <div class="kpi"><small>Stock Value (rate × qty)</small><div class="v num">${inr(db.stock.filter(s=>!s.deleted).reduce((a,s)=>a+s.rate*s.qty,0))}</div><p>${db.stock.filter(s=>!s.deleted).length} items</p></div>
+ <div class="kpi"><small>Bills Loaded</small><div class="v num">${inv.length}</div><p>Latest ${LIM.pageSize} bills</p></div>
+ <div class="kpi"><small>Offline Queue</small><div class="v num">${db.offlineQueue.length}</div><p>${navigator.onLine?"Online":"Offline"}</p></div></div>
+ <div class="card"><h3>Backup & Restore</h3><p class="muted">Download a full compressed backup file now and keep it in the owner's Google Drive. Automatic daily Drive backup is not connected yet. Live restore is developer-assisted to protect shop data.</p>
  <div class="toolbar"><button class="btn" id="backupBtn">Download Backup (JSON)</button>
- <label class="btn secondary">Restore Backup<input id="restoreFile" type="file" accept="application/json,.gz" hidden></label>
- <button class="btn secondary" id="csvBtn">Export Bills CSV</button>
- <button class="btn secondary" id="syncBtn">Sync Offline Queue (${db.offlineQueue.length})</button></div></div>
- <h3>Latest Bills</h3><p class="muted">Showing latest ${LIM.pageSize} bills. Older bills: use date-range report export (scoped query), never load full history.</p>${invoiceTable([...inv].reverse().slice(0,LIM.pageSize))}
+ <label class="btn">Restore Backup<input id="restoreFile" type="file" accept="application/json,.gz" hidden></label>
+ <button class="btn" id="csvBtn">Export Bills CSV</button>
+ <button class="btn" id="syncBtn">Sync Offline Queue (${db.offlineQueue.length})</button></div></div>
+ <h3>Day book — latest bills</h3><p class="muted">Showing latest ${LIM.pageSize} bills. Older bills: use date-range report export (scoped query), never load full history.</p>${invoiceTable([...inv].reverse().slice(0,LIM.pageSize))}
  <h3>Audit Trail (latest)</h3><div class="table-wrap"><table><tr><th>Time</th><th>By</th><th>Action</th><th>Entity</th><th>Detail</th></tr>
  ${db.audit.slice(0,30).map(a=>`<tr><td>${esc(a.at)}</td><td>${esc(a.by)}</td><td>${esc(a.action)}</td><td>${esc(a.entity)} ${esc(a.id||"")}</td><td>${esc(a.detail||"")}</td></tr>`).join("")||'<tr><td colspan="5">No audit entries yet.</td></tr>'}</table></div>`;
  bindInvoiceActions();
@@ -664,27 +760,40 @@ function viewReports(){
   const restored=JSON.parse(text);
   if(!restored.customers||!restored.invoices)throw new Error("bad backup");db=restored;save();audit("restore","database","json");notice="Backup restored successfully."}catch(err){notice="Error: This backup file is not valid."}renderAdmin()};
 }
+function viewPortfolio(){
+ const list=db.stock.filter(x=>!x.deleted).slice(0,LIM.pageSize);
+ $("#adminView").innerHTML=head("Portfolio Manager","Control what customers see on your store website — rates, collections and products.","Public Website Control",
+  `<button class="btn gold" onclick="location.hash='#/'">Preview Store Website</button>`)+`
+ <div class="card"><h3 style="margin-top:0">Products on public site</h3>
+ <p class="muted">Public collections currently show the shop's standard designs with prices calculated from today's rate. Stock items below are in the shop system; per-product show/hide needs a public flag in the database (not added yet, to avoid changing live data).</p>
+ <div class="table-wrap"><table><tr><th>Item</th><th>Category</th><th>Purity</th><th>Qty</th><th>Rate</th><th>Status</th></tr>
+ ${list.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.category)}</td><td>${esc(x.purity||"-")}</td><td>${x.qty}</td><td class="num">${inr(x.rate)}</td><td><span class="badge ${x.qty>0?"ok":"bad"}">${x.qty>0?"In stock":"Out of stock"}</span></td></tr>`).join("")||'<tr><td colspan="6">No stock items yet. Add them in Stock & Tags.</td></tr>'}</table></div></div>
+ <div class="grid" style="margin-top:16px">
+ <div class="card"><h3 style="margin-top:0">Enquiries &amp; appointments</h3><p class="muted">Website enquiries and appointment requests arrive on the shop WhatsApp (${SHOP.whatsapp}) with the customer's name, mobile and what they want to see.</p>
+ <a class="btn whatsapp" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, website enquiry check.")}">Open Shop WhatsApp</a></div>
+ <div class="card"><h3 style="margin-top:0">Website settings</h3><p class="muted">WhatsApp number (public): <strong>${SHOP.whatsapp}</strong><br>Today's 22K rate: <strong class="num">${db.rates.k22?inr(db.rates.k22)+" / g":"Not set"}</strong><br>Offer banner: not set.</p>
+ <button class="btn gold" onclick="document.querySelector('[data-tab=settings]').click()">Update Rates in Settings</button></div></div>`;
+}
 function viewSettings(){
  const owner=session.role==="owner";
- $("#adminView").innerHTML=head("Settings & Setup","Daily rates, shop setup, users, costs and production connection status.")+`
+ $("#adminView").innerHTML=head("Shop Settings","Shop details printed on bills, daily rate for billing + public site, and staff roles.","Settings")+`
  <form id="rateForm" class="card"><h3>Daily Gold / Silver Rates (₹ per gram)</h3><div class="form">
  <div class="field"><label>24K Gold</label><input name="k24" type="number" step="0.01" value="${db.rates.k24}"></div>
  <div class="field"><label>22K Gold</label><input name="k22" type="number" step="0.01" value="${db.rates.k22}"></div>
  <div class="field"><label>18K Gold</label><input name="k18" type="number" step="0.01" value="${db.rates.k18}"></div>
  <div class="field"><label>Silver</label><input name="silver" type="number" step="0.01" value="${db.rates.silver}"></div></div>
- <div class="toolbar"><button class="btn" ${owner?"":"disabled"}>Update Rates</button>${owner?"":'<span class="muted">Owner only</span>'}</div></form>
+ <div class="toolbar"><button class="btn gold" ${owner?"":"disabled"}>Save &amp; Publish Rates</button>${owner?"":'<span class="muted">Owner only</span>'}</div></form>
  <div class="grid" style="margin-top:18px">
  <div class="card"><h3>Shop Details</h3><p>${esc(SHOP.name)}<br>${esc(SHOP.address)}<br>Owner: ${esc(SHOP.owner)}<br>GSTIN: ${SHOP.gstin}<br>WhatsApp: ${SHOP.whatsapp} • ${SHOP.mobile2}</p></div>
- <div class="card"><h3>Users & Roles</h3><p><strong>Owner:</strong> rates, reports, delete/restore, backup, settings.<br><strong>Staff:</strong> billing, stock view, customer payment, orders.</p><p class="muted">Production users are created in client-owned Supabase Auth. Demo passwords must be removed before go-live.</p></div>
- <div class="card"><h3>Setup & Costs</h3><p>Domain: in client's name (approx. ₹750-900/year for .in).<br>Hosting: Cloudflare free plan (client account).<br>Database: Supabase free plan (client account).<br>Code: developer's private GitHub repo.<br>WhatsApp click-to-chat: free. Automatic WhatsApp API: paid add-on.</p></div>
+ <div class="card"><h3>Users & Roles</h3><p><strong>Owner:</strong> rates, reports, delete/restore, backup, settings.<br><strong>Staff:</strong> billing, stock view, customer payment, orders.</p><p class="muted">Owner and staff get separate logins with role permissions.</p></div>
  <div class="card"><h3>Usage Guardrail (Monthly Check)</h3>
  <p>This software is built light: no auto-refresh polling, lists load ${LIM.pageSize} rows at a time,
  photos are compressed to about 100 KB with small thumbnails, and backup is compressed.</p>
  <p><strong>Owner check once a month:</strong> Supabase dashboard → Usage. Healthy for one shop:
  egress under 500 MB/month, database under 100 MB, storage under 200 MB.
  If any number crosses half the free limit (egress 2.5 GB), inform the developer before it grows.</p></div>
- <div class="card"><h3>Connection Status</h3><p>Mode: <strong>${LIVE?"Supabase connected (live)":"Demo / local mode"}</strong><br>Google Drive backup: <strong>${CFG.backup.googleDriveEnabled?"Connected":"To connect at handover"}</strong></p>
- <p class="muted">See README for client Gmail, Supabase, Cloudflare, domain and Drive setup steps.</p></div></div>`;
+ <div class="card"><h3>Connection Status</h3><p>Mode: <strong>${LIVE?"Supabase connected (live)":"Demo / local mode"}</strong><br>Google Drive backup: <strong>${CFG.backup.googleDriveEnabled?"Connected":"Not connected — download backup from Reports"}</strong></p>
+ </div></div>`;
  $("#rateForm").onsubmit=async e=>{e.preventDefault();if(!owner)return;const f=Object.fromEntries(new FormData(e.target));
   const rates={k24:Number(f.k24),k22:Number(f.k22),k18:Number(f.k18),silver:Number(f.silver),updated:today()};
   if(LIVE){try{await window.KJ_API.update("shop_settings",1,{rate_24k:rates.k24,rate_22k:rates.k22,rate_18k:rates.k18,rate_silver:rates.silver,rate_updated_at:new Date().toISOString(),updated_at:new Date().toISOString()});
@@ -697,6 +806,7 @@ function route(){
  if(h.startsWith("#/c/"))renderCustomer(decodeURIComponent(h.slice(4)));
  else if(h.startsWith("#/admin"))renderAdmin();
  else renderHome();
+ enhanceTables();
  window.scrollTo(0,0);
 }
 window.addEventListener("hashchange",route);
