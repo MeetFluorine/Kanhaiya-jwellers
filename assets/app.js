@@ -1016,6 +1016,41 @@ function renderForgot(prefill){
  bindForgotForm();
 }
 const TABS=[["dashboard","Dashboard"],["billing","Billing"],["stock","Stock & Tags"],["customers","Customers / Khata"],["alerts","Alerts & WhatsApp"],["girvi","Girvi"],["scheme","Gold Scheme"],["karigar","Karigar"],["orders","Orders / Repair"],["cashbook","Cash Book"],["reports","Reports"],["portfolio","Portfolio Manager"],["settings","Settings"]];
+// ---- Premium dashboard loading skeleton ----
+// Shown while a stored session is restored / shop data loads on refresh,
+// instead of a lone "Loading…" pill on the navy login background. It mirrors
+// the real dashboard shape (sidebar, KPI cards, collection, chart, rates,
+// recent bills) with real labels and shimmer placeholders — no fake numbers,
+// so nothing on screen can be mistaken for actual sales or balances.
+function adminSkeletonContent(){
+ const name=(session&&session.name)||(authMeta&&authMeta.name)||"";
+ const bar=(w,h)=>`<span class="sk" style="width:${w};height:${h||"14px"}"></span>`;
+ const kpi=label=>`<div class="kpi sk-kpi"><small>${label}</small>${bar("62%","26px")}${bar("82%","12px")}</div>`;
+ const row=label=>`<div class="rate-row"><span>${label}</span>${bar("92px","16px")}</div>`;
+ return `<div class="page-head sk-head"><div><p class="eyebrow">Admin · ${esc(SHOP.shortName)}, Ladniya</p>
+ <h1>${name?"Good day, "+esc(name):"Opening your dashboard"}</h1>
+ <p>Loading sales, stock and khata — please wait. Do not enter a bill yet.</p></div>
+ <span class="sk-status"><span class="sk-dot"></span>Loading shop data…</span></div>
+ <div class="sk-progress" aria-hidden="true"><i></i></div>
+ <div aria-hidden="true">
+ <div class="kpis">${["Today's Sales","Gold Rate 22K","Stock Value","Khata Pending","Girvi Outstanding","Scheme Monthly Due"].map(kpi).join("")}</div>
+ <div class="card" style="margin-top:16px"><h3 style="margin-top:0">Today's collection</h3>${row("Cash")}${row("UPI")}${row("Card")}</div>
+ <div class="dash-cols"><div class="card"><h3 style="margin-top:0">Sales — last 7 days</h3>
+ <div class="sk-chart">${[42,68,50,84,58,96,72].map(h=>`<span class="sk sk-bar" style="height:${h}%"></span>`).join("")}</div></div>
+ <div class="card"><h3 style="margin-top:0">Today's rates</h3>${row("Gold 24K")}${row("Gold 22K")}${row("Gold 18K")}${row("Silver")}</div></div>
+ <h3>Recent bills</h3><div class="card sk-table">${[92,78,86,70].map(w=>`<div class="sk-trow">${bar(w+"%")}${bar("74px")}</div>`).join("")}</div>
+ </div>`;
+}
+function adminLoadingHTML(){
+ const nav=TABS.map(t=>`<div class="sk-nav-item ${t[0]==="dashboard"?"active":""}"><span class="ic">${icon(t[0])}</span>${t[1]}</div>`).join("");
+ const mobile=TABS.map(t=>`<span class="sk-tab ${t[0]==="dashboard"?"active":""}">${t[1]}</span>`).join("");
+ return `<div role="status" aria-label="Loading dashboard" aria-busy="true">
+ <div class="mobile-tabs sk-mobile-tabs" aria-hidden="true">${mobile}</div>
+ <div class="admin-shell"><aside class="sidebar sk-sidebar" aria-hidden="true">${brandBlock()}
+ <nav>${nav}</nav>
+ <div class="side-rate"><small>Today's Gold Rate · 22K</small><span class="sk" style="width:58%;height:22px;margin:8px 0"></span><span class="sk" style="width:82%;height:12px"></span></div></aside>
+ <main class="main">${adminSkeletonContent()}</main></div></div>`;
+}
 function renderAdmin(){
  if(hasStoredSession()&&!forceFullLogin){
   if(!authMeta||fullLoginExpired()){
@@ -1026,7 +1061,7 @@ function renderAdmin(){
   }
  }
  if(LIVE&&!session&&window.KJ_API.session()&&!adminLoading&&!forceFullLogin){
-  adminLoading=true;$("#app").innerHTML=`<main class="login-wrap"><div class="notice">Loading…</div></main>`;
+  adminLoading=true;$("#app").innerHTML=adminLoadingHTML();
   (async()=>{try{await window.KJ_API.refreshIfNeeded();const prof=await window.KJ_API.myProfile();
    if(!prof)throw new Error("This login has no shop profile. Ask the owner to add your role.");
    session={name:prof.full_name,role:prof.role};await loadAdminData()}
@@ -1051,7 +1086,7 @@ function renderAdmin(){
      await window.KJ_API.signIn(email,f.get("pass"));
      const prof=await window.KJ_API.myProfile();
      if(!prof){await window.KJ_API.signOut();throw new Error("This login has no shop profile. Ask the owner to add your role.")}
-     session={name:prof.full_name,role:prof.role};markFullAuth();notice="";await loadAdminData();audit("login","admin",session.role);renderAdmin()}
+     session={name:prof.full_name,role:prof.role};markFullAuth();notice="";$("#app").innerHTML=adminLoadingHTML();await loadAdminData();audit("login","admin",session.role);renderAdmin()}
     catch(err){notice=err.message||"Login failed.";noticeKind="error";renderAdmin()}return}
    const demoUser=["owner","staff"].includes(f.get("user"))?f.get("user"):(loginEmailFor(f.get("user"))?"owner":null);
    if(f.get("pass")!=="demo123"||!demoUser){notice="Wrong user ID or password.";renderAdmin();return}
@@ -1073,7 +1108,7 @@ function renderAdmin(){
  const doLogout=()=>{if(passRec&&authMeta)lockNow();else fullLogout()};
  $("#logout").onclick=doLogout;const lm=$("#logoutM");if(lm)lm.onclick=doLogout;
  bindPasscodeForm("passcodeSetForm");
- if(LIVE&&!adminLoaded){$("#adminView").innerHTML=`<div class="card"><h3>Loading shop data…</h3><p class="muted">Please wait — sales, stock and khata are loading. Do not enter a bill yet.</p></div>`;return}
+ if(LIVE&&!adminLoaded){$("#adminView").innerHTML=`<div role="status" aria-label="Loading dashboard" aria-busy="true">${adminSkeletonContent()}</div>`;return}
  views[adminTab]();enhanceTables($("#adminView"));
 }
 function head(title,sub,eyebrow,action){return `<div class="page-head"><div><p class="eyebrow">${esc(eyebrow||SHOP.shortName+" · Admin")}</p><h1>${title}</h1><p>${sub}</p></div>${action||""}</div>`}
