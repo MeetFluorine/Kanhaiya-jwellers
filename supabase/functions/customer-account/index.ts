@@ -264,7 +264,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         .from("invoice_items")
         .select(
           "stock_item_id,description,hsn,qty,rate,weight_grams,purity," +
-            "making_charge,gst_percent,amount",
+            "making_charge,making_percent,wastage_percent,wastage_charge,hallmark_charge,gst_percent,amount,huid",
         )
         .eq("invoice_id", invoice.id)
         .limit(50),
@@ -337,7 +337,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           rate: toNumber(item.rate),
           weight_grams: toNumber(item.weight_grams),
           purity: item.purity,
-          making_charge: toNumber(item.making_charge),
+          making_charge: toNumber(item.making_charge), making_percent: toNumber((item as any).making_percent), wastage_percent: toNumber((item as any).wastage_percent), wastage_charge: toNumber((item as any).wastage_charge), hallmark_charge: toNumber((item as any).hallmark_charge), huid: (item as any).huid ?? "",
           gst_percent: toNumber(item.gst_percent),
           amount: toNumber(item.amount),
           huid: item.stock_item_id
@@ -435,7 +435,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (invoiceRows.length > 0) {
     const { data: itemRows, error: itemsError } = await supabase
       .from("invoice_items")
-      .select("invoice_id,description,hsn,qty,rate,weight_grams,purity,making_charge,gst_percent,amount")
+      .select("invoice_id,description,hsn,qty,rate,weight_grams,purity,making_charge,making_percent,wastage_percent,wastage_charge,hallmark_charge,gst_percent,amount,huid")
       .in(
         "invoice_id",
         invoiceRows.map((inv) => inv.id),
@@ -456,7 +456,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         rate: toNumber(item.rate),
         weight_grams: toNumber(item.weight_grams),
         purity: item.purity,
-        making_charge: toNumber(item.making_charge),
+        making_charge: toNumber(item.making_charge), making_percent: toNumber((item as any).making_percent), wastage_percent: toNumber((item as any).wastage_percent), wastage_charge: toNumber((item as any).wastage_charge), hallmark_charge: toNumber((item as any).hallmark_charge), huid: (item as any).huid ?? "",
         gst_percent: toNumber(item.gst_percent),
         amount: toNumber(item.amount),
       });
@@ -509,14 +509,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       created_at: pay.created_at,
       invoice_id: pay.invoice_id,
     })),
-    girvi: (girviResult.data ?? []).map((g) => ({
-      item_description: g.item_description,
-      weight_grams: toNumber(g.weight_grams),
-      loan_amount: toNumber(g.loan_amount),
-      interest_percent_monthly: toNumber(g.interest_percent_monthly),
-      due_date: g.due_date,
-      status: g.status,
-    })),
+    girvi: [],
     schemes: (schemesResult.data ?? []).map((s) => ({
       monthly_amount: toNumber(s.monthly_amount),
       months_total: toNumber(s.months_total),

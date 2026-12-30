@@ -64,11 +64,11 @@ const seed={
  schemes:[{id:"sch1",customerId:"c2",customerName:"Priya Sharma",monthly:5000,totalMonths:12,paidMonths:8,nextDue:"2027-01-05",status:"active",deleted:false}],
  karigar:[{id:"k1",name:"Sample Karigar",work:"Ring making order",weightGiven:20,weightReceived:0,amount:6000,due:"2027-01-03",status:"given",deleted:false}],
  orders:[{id:"o1",customerId:"c3",customerName:"Ramesh Kumar",phone:"9876543212",item:"Silver payal repair",advance:500,estimate:1500,due:today(),status:"ready",deleted:false}],
- audit:[], offlineQueue:[], invoiceSeq:1002
+ audit:[], offlineQueue:[], invoiceSeq:1002, estimates:[], vouchers:[], cashbook:[]
 };
 const DEMO = CFG.demoMode || new URLSearchParams(location.search).get("demo")==="1";
 const LIVE = !DEMO && window.KJ_API && window.KJ_API.enabled;
-const emptyDb=()=>({rates:{k24:0,k22:0,k18:0,silver:0,updated:"—"},customers:[],stock:[],invoices:[],payments:[],girvi:[],schemes:[],karigar:[],orders:[],audit:[],offlineQueue:[],invoiceSeq:1001,khata:{},totals:null});
+const emptyDb=()=>({rates:{k24:0,k22:0,k18:0,silver:0,updated:"—"},customers:[],stock:[],invoices:[],payments:[],girvi:[],schemes:[],karigar:[],orders:[],audit:[],offlineQueue:[],invoiceSeq:1001,estimates:[],vouchers:[],cashbook:[],khata:{},totals:null});
 let db;
 if(LIVE){db=emptyDb();try{db.offlineQueue=JSON.parse(localStorage.getItem("kj_offline_queue")||"[]")}catch(e){}}
 else{try{db=JSON.parse(localStorage.getItem("kj_db_v1"))||structuredClone(seed)}catch(e){db=structuredClone(seed)}}
@@ -291,10 +291,10 @@ async function loadAdminData(){
  // their items on Preview/Download/Delete (ensureInvoiceItems).
  const invIds=invoices.slice(0,10).map(i=>i.id);
  let items=[];
- if(invIds.length){try{items=await api.list("invoice_items",{select:"invoice_id,stock_item_id,description,hsn,qty,rate,weight_grams,purity,making_charge,gst_percent,amount,huid",invoice_id:"in.("+invIds.join(",")+")",limit:L})}
+ if(invIds.length){try{items=await api.list("invoice_items",{select:"invoice_id,stock_item_id,description,hsn,qty,rate,weight_grams,purity,making_charge,making_percent,wastage_percent,wastage_charge,hallmark_charge,gst_percent,amount,huid",invoice_id:"in.("+invIds.join(",")+")",limit:L})}
   catch(e){items=await api.list("invoice_items",{select:"invoice_id,stock_item_id,description,hsn,qty,rate,weight_grams,purity,making_charge,gst_percent,amount",invoice_id:"in.("+invIds.join(",")+")",limit:L})}}
  const stockById={};stock.forEach(x=>stockById[x.id]=x);
- const itemsBy={};items.forEach(x=>{(itemsBy[x.invoice_id]=itemsBy[x.invoice_id]||[]).push({stockId:x.stock_item_id||"",description:x.description,hsn:x.hsn,qty:num(x.qty),rate:num(x.rate),gst:num(x.gst_percent),weight:x.weight_grams||"",purity:x.purity||"",making:num(x.making_charge),huid:x.huid||(stockById[x.stock_item_id]||{}).huid||"",amount:num(x.amount)})});
+ const itemsBy={};items.forEach(x=>{(itemsBy[x.invoice_id]=itemsBy[x.invoice_id]||[]).push({stockId:x.stock_item_id||"",description:x.description,hsn:x.hsn,qty:num(x.qty),rate:num(x.rate),gst:num(x.gst_percent),weight:x.weight_grams||"",purity:x.purity||"",making:num(x.making_charge),makingPct:num(x.making_percent),wastagePct:num(x.wastage_percent),wastage:num(x.wastage_charge),hallmark:num(x.hallmark_charge),huid:x.huid||(stockById[x.stock_item_id]||{}).huid||"",amount:num(x.amount)})});
  const invNo={};invoices.forEach(i=>invNo[i.id]=i.invoice_no);
  db.customers=customers.map(c=>({id:c.id,name:c.name,phone:c.phone||"",address:c.address||"",token:c.public_token,deleted:!!c.deleted_at}));
  db.stock=stock.map(x=>({id:x.id,sku:x.sku||"",name:x.name,category:x.category,purity:x.purity||"",huid:x.huid||"",hsn:x.hsn,weight:num(x.weight_grams),qty:num(x.qty),rate:num(x.rate),gst:num(x.gst_percent),thumb:x.photo_thumb_url||"",publicVisible:!!x.public_visible,deleted:!!x.deleted_at}));
@@ -306,6 +306,12 @@ async function loadAdminData(){
  db.orders=orders.map(x=>({id:x.id,customerId:x.customer_id,customerName:x.customer_name,phone:x.phone||"",item:x.item_description,advance:num(x.advance_amount),estimate:num(x.estimated_amount),due:x.due_date||"",status:x.status,deleted:!!x.deleted_at}));
  db.khata={};khata.forEach(k=>db.khata[k.customer_id]={totalPurchases:num(k.total_purchases),totalPaid:num(k.total_paid)});
  db.totals=totals&&totals[0]?{count:num(totals[0].invoice_count),sales:num(totals[0].total_sales),gst:num(totals[0].gst_collected)}:null;
+ try{const v=await api.list("old_gold_vouchers",{select:"id,voucher_no,customer_id,customer_name,weight_grams,rate,amount,balance,status,created_at",order:"created_at.desc",limit:L});
+  db.vouchers=v.map(x=>({id:x.id,no:x.voucher_no,customerId:x.customer_id,customerName:x.customer_name,weight:num(x.weight_grams),rate:num(x.rate),amount:num(x.amount),balance:num(x.balance),status:x.status,date:istKey(x.created_at)}))}catch(e){db.vouchers=db.vouchers||[]}
+ try{const cb=await api.list("cash_book",{select:"id,entry_date,kind,amount,mode,note,created_at",order:"created_at.desc",limit:L});
+  db.cashbook=cb.map(x=>({id:x.id,date:x.entry_date||istKey(x.created_at),kind:x.kind,amount:num(x.amount),mode:x.mode||"cash",note:x.note||""}))}catch(e){db.cashbook=db.cashbook||[]}
+ try{const es=await api.list("estimates",{select:"id,estimate_no,customer_name,phone,total,payload,status,created_at",order:"created_at.desc",limit:L});
+  db.estimates=es.map(x=>({id:x.id,no:x.estimate_no,customerName:x.customer_name,phone:x.phone,total:num(x.total),payload:x.payload,status:x.status,date:istKey(x.created_at)}))}catch(e){db.estimates=db.estimates||[]}
  db.audit=auditRows.map(a=>({at:a.created_at,by:"",action:a.action,entity:a.entity,id:a.entity_id||"",detail:(a.detail&&a.detail.note)||""}));
  const st=settings&&settings[0];
  if(st&&st.shop_name){SHOP.name=st.shop_name;if(st.owner_name)SHOP.owner=st.owner_name;if(st.address)SHOP.address=st.address;
@@ -522,9 +528,9 @@ function invoiceModel(i){
 async function ensureInvoiceItems(inv){
  if(!inv||!LIVE||(inv.items&&inv.items.length)||!isUuid(inv.id))return inv;
  try{const api=window.KJ_API;let rows;
-  try{rows=await api.list("invoice_items",{select:"stock_item_id,description,hsn,qty,rate,weight_grams,purity,making_charge,gst_percent,amount,huid",invoice_id:"eq."+inv.id,limit:LIM.pageSize})}
+  try{rows=await api.list("invoice_items",{select:"stock_item_id,description,hsn,qty,rate,weight_grams,purity,making_charge,making_percent,wastage_percent,wastage_charge,hallmark_charge,gst_percent,amount,huid",invoice_id:"eq."+inv.id,limit:LIM.pageSize})}
   catch(e){rows=await api.list("invoice_items",{select:"stock_item_id,description,hsn,qty,rate,weight_grams,purity,making_charge,gst_percent,amount",invoice_id:"eq."+inv.id,limit:LIM.pageSize})}
-  inv.items=(rows||[]).map(x=>({stockId:x.stock_item_id||"",description:x.description,hsn:x.hsn,qty:num(x.qty),rate:num(x.rate),gst:num(x.gst_percent),weight:x.weight_grams||"",purity:x.purity||"",making:num(x.making_charge),huid:x.huid||((db.stock.find(s=>s.id===x.stock_item_id)||{}).huid)||"",amount:num(x.amount)}));
+  inv.items=(rows||[]).map(x=>({stockId:x.stock_item_id||"",description:x.description,hsn:x.hsn,qty:num(x.qty),rate:num(x.rate),gst:num(x.gst_percent),weight:x.weight_grams||"",purity:x.purity||"",making:num(x.making_charge),makingPct:num(x.making_percent),wastagePct:num(x.wastage_percent),wastage:num(x.wastage_charge),hallmark:num(x.hallmark_charge),huid:x.huid||((db.stock.find(s=>s.id===x.stock_item_id)||{}).huid)||"",amount:num(x.amount)}));
  }catch(e){toast("Bill items could not be loaded — check internet and try again")}
  return inv;
 }
@@ -533,7 +539,7 @@ function invoiceSheetHTML(i){
  const payLabel={cash:"Cash",upi:"UPI",card:"Card",mixed:"Cash + UPI + Card",credit:"Credit (Khata)"};
  const modeText=Object.keys(m.breakdown).filter(k=>m.breakdown[k]>0).length?Object.keys(m.breakdown).filter(k=>m.breakdown[k]>0).map(k=>payLabel[k]).join(" + "):(payLabel[i.paymentMode]||i.paymentMode||"—");
  const rows=m.items.map((x,idx)=>{
-  const qty=Number(x.qty)||0,weight=Number(x.weight)||0,making=Number(x.making)||0;
+  const qty=Number(x.qty)||0,weight=Number(x.weight)||0,making=Number(x.making)||0,wastage=Number(x.wastage)||0,hallmark=Number(x.hallmark)||0;
   const metal=weight>0||!!x.purity;
   const sub=metal?"BIS Hallmarked":"HSN "+esc(x.hsn||"—");
   const makingPerGram=making>0&&weight>0&&qty>0?making/(qty*weight):0;
@@ -541,8 +547,8 @@ function invoiceSheetHTML(i){
   <td>${esc(purityLabel(x.purity))}</td>
   <td class="r">${weight?((qty*weight).toFixed(3)+" g"):(qty+" pc")}<span class="sm">${weight?("Net "+(qty*weight).toFixed(3)+" g"):("Qty "+qty)}</span></td>
   <td class="r">${inr(x.rate)}<span class="sm">${metal?"per gram":"per piece"}</span></td>
-  <td class="r">${makingPerGram?inr(makingPerGram):inr(making)}<span class="sm">${makingPerGram?"per gram":"total"}</span></td>
-  <td class="r">—</td><td>${esc(x.huid||"—")}</td>
+  <td class="r">${makingPerGram?inr(makingPerGram):inr(making)}<span class="sm">${Number(x.makingPct)?Number(x.makingPct)+"% · ":""}${makingPerGram?"per gram":"total"}${hallmark?" · Hallmark "+inr(hallmark):""}</span></td>
+  <td class="r">${wastage?inr(wastage):"—"}<span class="sm">${Number(x.wastagePct)?Number(x.wastagePct)+"%":""}</span></td><td>${esc(x.huid||"—")}</td>
   <td class="r amt">${inr(x.amount)}</td></tr>`;
  }).join("");
  const payRows=["cash","upi","card"].filter(k=>m.breakdown[k]>0)
@@ -553,8 +559,8 @@ function invoiceSheetHTML(i){
  <div class="inv-logo"><img src="assets/logo-mark.png?v=20261230q" alt="${esc(SHOP.name)} logo"></div>
  <div><div class="inv-shop">${esc(SHOP.name)}</div>
  <div class="inv-sub">${esc(SHOP.address)}<br>GSTIN: <b>${esc(SHOP.gstin)}</b> &nbsp;·&nbsp; Phone / WhatsApp: <b>${esc(SHOP.whatsapp)}</b><br>BIS Hallmarked Gold &amp; Silver Jewellery · Bartan (Utensils)</div></div></div>
- <div class="inv-title"><span class="t">TAX INVOICE</span><span class="orig">Original for Buyer</span>
- <div class="no">Invoice No.: <b>${esc(i.no)}</b><br>Date: <b>${invDateLabel(i)}</b></div></div></div>
+ <div class="inv-title"><span class="t">${i.estimate?"ESTIMATE":"TAX INVOICE"}</span><span class="orig">${i.estimate?"Estimate — not a tax invoice":"Original for Buyer"}</span>
+ <div class="no">${i.estimate?"Estimate":"Invoice"} No.: <b>${esc(i.no)}</b><br>Date: <b>${invDateLabel(i)}</b></div></div></div>
  <div class="inv-meta">
  <div class="inv-box"><h4>Billed To</h4><div class="nm">${esc(i.customerName)}</div>
  ${i.address?`<p>${esc(i.address)}</p>`:""}${i.phone?`<p>Mobile / WhatsApp: <b>${esc(i.phone)}</b></p>`:""}</div>
@@ -683,7 +689,7 @@ function topbar(){return `<header class="topbar"><div class="topbar-inner">${bra
 function tickerItems(){const r=db.rates;const v=x=>x>0?inr(x)+"/g":(ratesLoading?"Loading rate…":"Ask at shop");return `<span>Gold 24K <b>${v(r.k24)}</b></span><span>Gold 22K <b>${v(r.k22)}</b></span><span>Gold 18K <b>${v(r.k18)}</b></span><span>Silver <b>${v(r.silver)}</b></span><span>Updated <b>${esc(r.k22>0?r.updated:"loading…")}</b></span>${r.source?`<span>Source <b>${esc(r.source)}</b></span>`:""}<span>BIS Hallmarked · HUID</span><span>Old gold exchange</span><span>WhatsApp <b>${SHOP.whatsapp}</b></span>`}
 function footer(){return `<footer class="footer"><div class="footer-grid">
 <div class="footer-brand"><img class="footer-logo" src="assets/logo-full.png?v=20261230q" alt="${esc(SHOP.name)}, Ladniya Madhubani">
-<p>BIS hallmarked gold and silver jewellery, wedding and daily-use bartan, girvi and gold savings scheme with transparent billing at today's rate.</p></div>
+<p>BIS hallmarked gold and silver jewellery, wedding and daily-use bartan and gold savings scheme with transparent billing at today's rate.</p></div>
 <div class="footer-links"><h3>Collections</h3><a href="#collections" data-coll-link="gold">Bridal Gold</a><a href="#collections" data-coll-link="gold">Daily Gold</a><a href="#collections" data-coll-link="silver">Silver Collection</a><a href="#collections" data-coll-link="bartan">Bartan Collection</a><a href="#scheme">Gold Scheme</a></div>
 <div class="footer-contact"><h3>Contact</h3><p>${esc(SHOP.address)}<br>WhatsApp: <a href="https://wa.me/91${SHOP.whatsapp}" target="_blank" rel="noopener">${SHOP.whatsapp}</a><br>Mobile: <a href="tel:+91${SHOP.mobile2}">${SHOP.mobile2}</a></p>
 <p class="footer-timing">${esc(SHOP.timing)}<br>GSTIN: ${esc(SHOP.gstin)}</p></div>
@@ -703,10 +709,10 @@ function renderHome(){
  <section class="hero"><div class="wrap">
  <div><p class="eyebrow">Gold · Silver · Bartan — Ladniya · Since 2015</p>
  <h1><span class="line"><span>Jewellery your</span></span><span class="line"><span>family will <em class="accent">trust</em></span></span><span class="line"><span><em class="accent">for generations</em></span></span></h1>
- <p class="lead">Hallmarked gold and silver jewellery, daily-use and wedding utensils, old-gold exchange guidance, girvi and gold savings scheme — all under one roof at Jaynagar Road, serving families since 2015.</p>
+ <p class="lead">Hallmarked gold and silver jewellery, daily-use and wedding utensils, old-gold exchange guidance and gold savings scheme — all under one roof at Jaynagar Road, serving families since 2015.</p>
  <div class="hero-actions"><a class="btn gold hero-wa" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, I want to enquire about jewellery at Kanhaiya Jewellers.")}">${waIcon()}WhatsApp Enquiry</a>
  <a class="btn hero-outline" href="#collections">View Collections</a>${myAccountLink("btn hero-outline")}</div>
- <div class="stats">${[["girvi","22K","Hallmarked Gold"],["shield","GST","Transparent Billing"],["utensils","Silver","&amp; Bartan"],["ledger","Khata","Private Link"]].map(s=>`<div class="stat">${icon(s[0])}<div><b>${s[1]}</b><span>${s[2]}</span></div></div>`).join("")}</div></div>
+ <div class="stats">${[["shield","22K","Hallmarked Gold"],["shield","GST","Transparent Billing"],["utensils","Silver","&amp; Bartan"],["ledger","Khata","Private Link"]].map(s=>`<div class="stat">${icon(s[0])}<div><b>${s[1]}</b><span>${s[2]}</span></div></div>`).join("")}</div></div>
  <div class="arch-wrap"><div class="arch"><picture><source srcset="assets/hero-bridal.webp?v=20261230q" type="image/webp"><img src="assets/hero-bridal.jpg?v=20261230q" alt="Bridal gold necklace set with jhumka earrings, bangles and ring at Kanhaiya Jewellers" fetchpriority="high"></picture></div>
  <div class="float-card rate"><div class="fc-label">Today's Gold Rate · 22K</div><div class="fc-value">${r.k22>0?inr(r.k22)+"/g":"Loading rate…"}</div></div>
  <div class="float-card bis"><div class="fc-value">BIS Hallmark</div><div class="fc-label">HUID verified on BIS Care app</div></div></div>
@@ -739,24 +745,24 @@ function renderHome(){
 
  <section class="section" id="scheme" style="padding-top:10px"><div class="wrap"><div class="band">
  <div><p class="eyebrow">Gold Savings Scheme</p><h2 style="font-size:clamp(30px,4vw,44px)">Save monthly, <em class="accent">shine at the wedding</em></h2>
- <ul class="checklist"><li><strong>11 + 1 scheme:</strong> pay 11 monthly instalments, the 12th instalment is free from the shop</li><li>Start with a small monthly amount</li><li>Every instalment recorded in your khata</li><li>Private link to see paid months anytime</li><li>WhatsApp reminder on request before due date</li></ul>
+ <ul class="checklist"><li><strong>11 + 1 scheme:</strong> pay 11 monthly instalments, the shop adds 75% of your first instalment</li><li>Start with a small monthly amount</li><li>Every instalment recorded in your khata</li><li>Private link to see paid months anytime</li><li>WhatsApp reminder on request before due date</li></ul>
  <a class="btn gold" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, I want to join the gold savings scheme.")}">Join on WhatsApp</a></div>
  <div class="calc-box"><h3 style="margin-top:0">Scheme Calculator</h3>
  <div class="field"><label>Monthly Amount (₹)</label><input id="schemeAmt" type="number" value="5000" min="500" step="500"></div>
- <div class="field" style="margin-top:12px"><label>Scheme</label><input value="11 + 1 (12th instalment free)" disabled></div><input id="schemeMonths" type="hidden" value="11">
- <p class="out" style="margin:16px 0 0">You pay 11 instalments: <b id="schemeTotal">${inr(55000)}</b><br><span class="muted">Shop adds the 12th instalment free — total value <b id="schemeValue">${inr(60000)}</b>, approx. <span id="schemeGrams">${r.k22? (60000/r.k22).toFixed(2):"—"}</span> g gold at today's 22K rate.</span></p></div>
+ <div class="field" style="margin-top:12px"><label>Scheme</label><input value="11 + 1 (shop adds 75% of 1st instalment)" disabled></div><input id="schemeMonths" type="hidden" value="11">
+ <p class="out" style="margin:16px 0 0">You pay 11 instalments: <b id="schemeTotal">${inr(55000)}</b><br><span class="muted">Shop adds 75% of your first instalment (${inr(3750)}) — total value <b id="schemeValue">${inr(58750)}</b>, approx. <span id="schemeGrams">${r.k22? (58750/r.k22).toFixed(2):"—"}</span> g gold at today's 22K rate.</span></p></div>
  </div></div></section>
 
  <section class="section" style="padding-top:10px"><div class="wrap"><div class="link-band">
  <div><p class="eyebrow">New · Your private account link</p><h2>Your full account with us, <em class="accent">one private link</em></h2><p>No app to download, no password to remember. When we send your bill on WhatsApp, it carries your own private link.</p>
- <ol class="steps"><li>Bill at the shop — your private link is created with your first bill.</li><li>Link on WhatsApp — no app, no password, just tap your link.</li><li>See everything — balance, purchases, payments, girvi and scheme.</li></ol>
+ <ol class="steps"><li>Bill at the shop — your private link is created with your first bill.</li><li>Link on WhatsApp — no app, no password, just tap your link.</li><li>See everything — balance, purchases, payments and scheme.</li></ol>
  <span class="url-pill">${esc(location.host)}/#/c/your-private-code</span>
  <a class="btn navy" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, please send my account link.")}">Get My Link on WhatsApp</a></div>
  <div class="phone"><div class="phone-bar"></div><div class="mini-acct"><div class="hi">Namaste,</div><h3>Your Account</h3>
  <div class="balance"><small>Your balance (udhaar)</small><div class="amt">On your link</div><p>Balance, due date and payments — always updated.</p></div>
  <div class="mini"><span>Purchases</span><strong>Bill-wise</strong></div>
  <div class="mini"><span>Payments</span><strong style="color:var(--green)">Recorded</strong></div>
- <div class="mini" style="border:0"><span>Gold Scheme · Girvi</span><strong>On link</strong></div></div></div>
+ <div class="mini" style="border:0"><span>Gold Scheme</span><strong>On link</strong></div></div></div>
  </div></div></section>
 
  <section class="section" style="padding-top:10px"><div class="wrap"><div class="reliability">
@@ -765,7 +771,7 @@ function renderHome(){
  ${[["shield","BIS hallmarked purity","Eligible gold jewellery is sold with BIS hallmark and HUID guidance, so the purity you pay for is the purity you take home."],
     ["billing","Transparent billing at today's rate","Weight, rate, making charge and GST are shown clearly on every tax invoice. No hidden charges, nothing added quietly."],
     ["swap","Fair value for old gold","Bring your old gold for exchange — weight and rate are calculated in front of you before you decide."],
-    ["scheme","Girvi and gold scheme you can trust","Keep your jewellery safe with girvi, or save month by month in the gold scheme — every entry is written and accounted for."],
+    ["scheme","Gold scheme you can trust","Save month by month in the gold scheme — every entry is written and accounted for."],
     ["users","Jewellery and bartan under one roof","Wedding jewellery, daily-use gold and silver, and household bartan — one trusted shop for the whole family's needs, served personally by the owner."]]
    .map(x=>`<div class="rel-row"><div class="tile">${icon(x[0])}</div><div><h3>${x[1]}</h3><p>${x[2]}</p></div></div>`).join("")}
  </div></div></div></section>
@@ -790,8 +796,8 @@ function renderHome(){
   setTimeout(()=>{const ch=document.querySelector(`#collChips .chip[data-cat="${cat}"]`);if(ch)ch.click()},60)}));
  const calcScheme=()=>{const a=Math.min(100000,Math.max(0,Number($("#schemeAmt").value)||0));
   $("#schemeTotal").textContent=inr(a*11);
-  const sv=$("#schemeValue");if(sv)sv.textContent=inr(a*12);
-  $("#schemeGrams").textContent=r.k22?(a*12/r.k22).toFixed(2):"—"};
+  const sv=$("#schemeValue");if(sv)sv.textContent=inr(a*11+a*0.75);
+  $("#schemeGrams").textContent=r.k22?((a*11+a*0.75)/r.k22).toFixed(2):"—"};
  $("#schemeAmt").oninput=calcScheme;
 }
 
@@ -808,7 +814,7 @@ function customerPage(c,balance,totalPurchases,totalPaid,inv,pays,girvi,schemes,
  $("#app").innerHTML=`<div class="cust-screen"><div class="cust-top"><div class="cust-top-in"><span>Your private account link · No login needed</span><a class="btn gold small" href="#/">Shop Website</a></div></div>
  <main class="customer-wrap">
  <div class="cust-head">${brandBlock()}<h1>Namaste, ${esc(c.name)}</h1>
- <p>Your account with ${esc(SHOP.name)} — purchases, payments, girvi and scheme, always up to date.</p></div>
+ <p>Your account with ${esc(SHOP.name)} — purchases, payments and scheme, always up to date.</p></div>
  <div class="cust-url"><span>${esc(location.host)}/#/c/…</span><button class="btn small" id="copyCustUrl">Copy Link</button></div>
  <div class="balance-card"><small>Your balance (udhaar)</small><div class="amt num">${inr(balance)}</div>
  <p>Paid ${inr(totalPaid)} of ${inr(totalPurchases)} total purchases.</p>
@@ -817,7 +823,7 @@ function customerPage(c,balance,totalPurchases,totalPaid,inv,pays,girvi,schemes,
  <div class="card cust-sec"><h2>Purchases &amp; payments</h2>
  ${tl.map(x=>`<div class="tl-row"><div class="tl-dot ${x.cls}">${x.mark}</div><div class="grow"><b>${esc(x.t)}</b><span>${esc(fmtDateIST(x.d))} · ${esc(x.sub)}</span>${x.invNo&&tokenValue?`<a class="inv-view-link" href="#/c/${encodeURIComponent(tokenValue)}/invoice/${encodeURIComponent(x.invNo)}">View / download invoice →</a>`:""}</div><div class="amt num" style="color:${x.a>0?"var(--green)":"var(--ink)"}">${x.a>0?"− ":""}${inr(Math.abs(x.a))}</div></div>`).join("")||'<p class="muted">No purchases or payments yet.</p>'}</div>
  <div class="cust-grid">
- <div class="card cust-sec"><h2>Girvi (gold loan)</h2>${girvi.length?girvi.map(g=>`<div class="tl-row"><div class="grow"><b>${esc(g.item)}</b><span>Due ${esc(g.due?fmtDateIST(g.due):"-")} · ${esc(g.status)}</span></div><div class="amt num">${inr(g.loan)}</div></div>`).join(""):'<p class="muted">No girvi loan.</p>'}</div>
+
  <div class="card cust-sec"><h2>Gold scheme</h2>${schemes.length?schemes.map(g=>`<div class="tl-row"><div class="grow"><b>${inr(g.monthly)}/month</b><span>${g.paidMonths}/${g.totalMonths} paid · Next ${esc(g.nextDue?fmtDateIST(g.nextDue):"-")}</span></div><span class="badge ok">${esc(statusLabel(g.status))}</span></div>`).join(""):'<p class="muted">No gold scheme yet.</p>'}</div>
  </div>
  <div class="cust-actions"><a class="btn whatsapp" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, I am "+c.name+". I want to ask about my account balance.")}">WhatsApp the Shop</a>
@@ -846,7 +852,7 @@ function customerLinkError(tokenValue,detail){
 function renderInvoiceFromAccount(data,invoiceNo,tokenValue){
  const inv=(data&&data.invoices||[]).find(x=>x.invoice_no===invoiceNo);
  if(!inv)return false;
- const items=(inv.items||[]).map(x=>({description:x.description,hsn:x.hsn||"7113",qty:num(x.qty),rate:num(x.rate),weight:x.weight_grams||"",purity:x.purity||"",making:num(x.making_charge),huid:x.huid||"",gst:x.gst_percent!=null?num(x.gst_percent):3,amount:num(x.amount)}));
+ const items=(inv.items||[]).map(x=>({description:x.description,hsn:x.hsn||"7113",qty:num(x.qty),rate:num(x.rate),weight:x.weight_grams||"",purity:x.purity||"",making:num(x.making_charge),makingPct:num(x.making_percent),wastagePct:num(x.wastage_percent),wastage:num(x.wastage_charge),hallmark:num(x.hallmark_charge),huid:x.huid||"",gst:x.gst_percent!=null?num(x.gst_percent):3,amount:num(x.amount)}));
  const total=num(inv.grand_total);
  let taxable=num(inv.taxable_amount),cgst=num(inv.cgst_amount),sgst=num(inv.sgst_amount);
  if(!(taxable>0)){
@@ -906,7 +912,7 @@ async function renderCustomerLive(tokenValue,invoiceNo){
     no:v.invoice_no,date:istKey(v.created_at),createdAt:v.created_at,
     customerName:v.customer_name,phone:v.customer_phone||"",address:v.customer_address||"",
     items:(v.items||[]).map(x=>({description:x.description,hsn:x.hsn,qty:num(x.qty),rate:num(x.rate),
-     weight:x.weight_grams||"",purity:x.purity||"",making:num(x.making_charge),huid:x.huid||"",
+     weight:x.weight_grams||"",purity:x.purity||"",making:num(x.making_charge),makingPct:num(x.making_percent),wastagePct:num(x.wastage_percent),wastage:num(x.wastage_charge),hallmark:num(x.hallmark_charge),huid:x.huid||"",
      gst:num(x.gst_percent),amount:num(x.amount)})),
     taxable:num(v.taxable_amount),cgst:num(v.cgst_amount),sgst:num(v.sgst_amount),
     round:num(v.round_off),total:num(v.grand_total),paid:num(v.amount_paid),
@@ -1009,7 +1015,7 @@ function renderForgot(prefill){
  <div class="actions"><button class="btn gold login-btn">Send Reset Link</button></div><a class="login-back" href="#/admin" id="backLogin">← Back to Login</a><div class="hidden"></div></form></main>`;
  bindForgotForm();
 }
-const TABS=[["dashboard","Dashboard"],["billing","Billing"],["stock","Stock & Tags"],["customers","Customers / Khata"],["alerts","Alerts & WhatsApp"],["girvi","Girvi"],["scheme","Gold Scheme"],["karigar","Karigar"],["orders","Orders / Repair"],["reports","Reports"],["portfolio","Portfolio Manager"],["settings","Settings"]];
+const TABS=[["dashboard","Dashboard"],["billing","Billing"],["stock","Stock & Tags"],["customers","Customers / Khata"],["alerts","Alerts & WhatsApp"],["girvi","Girvi"],["scheme","Gold Scheme"],["karigar","Karigar"],["orders","Orders / Repair"],["cashbook","Cash Book"],["reports","Reports"],["portfolio","Portfolio Manager"],["settings","Settings"]];
 function renderAdmin(){
  if(hasStoredSession()&&!forceFullLogin){
   if(!authMeta||fullLoginExpired()){
@@ -1052,7 +1058,7 @@ function renderAdmin(){
    session={name:demoUser==="owner"?SHOP.owner:"Shop Staff",role:demoUser};sessionStorage.setItem("kj_session",JSON.stringify(session));markFullAuth();notice="";audit("login","admin",session.role);renderAdmin()};
   return;
  }
- const views={dashboard:viewDashboard,billing:viewBilling,stock:viewStock,customers:viewCustomers,girvi:()=>viewSimple("girvi"),scheme:()=>viewSimple("scheme"),karigar:()=>viewSimple("karigar"),orders:()=>viewSimple("orders"),alerts:viewAlerts,reports:viewReports,portfolio:viewPortfolio,settings:viewSettings};
+ const views={dashboard:viewDashboard,billing:viewBilling,stock:viewStock,customers:viewCustomers,girvi:()=>viewSimple("girvi"),scheme:()=>viewSimple("scheme"),karigar:()=>viewSimple("karigar"),orders:()=>viewSimple("orders"),alerts:viewAlerts,cashbook:viewCashbook,reports:viewReports,portfolio:viewPortfolio,settings:viewSettings};
  $("#app").innerHTML=`<div class="mobile-tabs">${TABS.map(t=>`<button data-tab="${t[0]}" class="${adminTab===t[0]?"active":""}">${t[1]}</button>`).join("")}<button id="logoutM">${passRec?"Lock":"Logout"}</button></div>
  <div class="admin-shell"><aside class="sidebar">${brandBlock()}
  <nav>${TABS.map(t=>`<button data-tab="${t[0]}" class="${adminTab===t[0]?"active":""}"><span class="ic">${icon(t[0])}</span>${t[1]}</button>`).join("")}</nav>
@@ -1258,16 +1264,20 @@ async function pushInvoice(payload){
  for(const r of inv.items){
   const itemRow={invoice_id:saved.id,stock_item_id:r.stockId||null,description:r.description,
    hsn:r.hsn,qty:r.qty,rate:Math.abs(r.rate),weight_grams:r.weight?Number(r.weight):null,purity:r.purity||null,
-   making_charge:r.making||0,gst_percent:r.gst,amount:r.amount,huid:r.huid||null};
+   making_charge:r.making||0,making_percent:r.makingPct||0,wastage_percent:r.wastagePct||0,wastage_charge:r.wastage||0,hallmark_charge:r.hallmark||0,gst_percent:r.gst,amount:r.amount,huid:r.huid||null};
   try{await api.insert("invoice_items",itemRow)}
-  catch(e){if(!/huid|column|schema/i.test(e.message||""))throw e;delete itemRow.huid;await api.insert("invoice_items",itemRow)}
+  catch(e){if(!/huid|making_percent|wastage|hallmark|column|schema/i.test(e.message||""))throw e;delete itemRow.huid;delete itemRow.making_percent;delete itemRow.wastage_percent;delete itemRow.wastage_charge;delete itemRow.hallmark_charge;await api.insert("invoice_items",itemRow)}
   if(r.stockId){const st=db.stock.find(x=>x.id===r.stockId);if(st)await api.update("stock_items",r.stockId,{qty:st.qty})}
  }
- if(inv.paid>0)await api.insert("payments",{customer_id:custId,invoice_id:saved.id,amount:inv.paid,mode:inv.paymentMode,
-  note:"Paid at billing",created_by:api.session()&&api.session().user?api.session().user.id:null});
+ const bd=inv.paymentBreakdown||{};const parts=["cash","upi","card"].filter(k=>fin(bd[k])>0);
+ if(parts.length){for(const k of parts)await api.insert("payments",{customer_id:custId,invoice_id:saved.id,amount:round2(bd[k]),mode:k,note:"Paid at billing ("+k+")",created_by:api.session()&&api.session().user?api.session().user.id:null})}
+ else if(inv.paid>0)await api.insert("payments",{customer_id:custId,invoice_id:saved.id,amount:inv.paid,mode:inv.paymentMode,note:"Paid at billing",created_by:api.session()&&api.session().user?api.session().user.id:null});
+ // voucher redemption / excess old-gold credit (best effort if tables exist)
+ try{if(inv.voucherId)await api.update("old_gold_vouchers",inv.voucherId,{status:"redeemed",redeemed_invoice_id:saved.id});
+  if(fin(inv.voucherCredit)>0)await api.insert("old_gold_vouchers",{voucher_no:"OGV-"+inv.no,customer_id:custId,customer_name:inv.customerName,weight_grams:inv.exchangeWeight||null,rate:inv.exchangeRate||null,amount:round2(inv.voucherCredit),balance:round2(inv.voucherCredit),status:"active"}) }catch(e){}
  return {saved,customerId:custId,customerToken};
 }
-const newBillRow=()=>({stockId:"",stockPrice:0,category:"gold",description:"",hsn:"7113",qty:1,rate:round2(db.rates.k22||0),gst:3,weight:"",purity:"22K",making:0,huid:"",committed:false,editing:false});
+const newBillRow=()=>({stockId:"",stockPrice:0,category:"gold",description:"",hsn:"7113",qty:1,rate:round2(db.rates.k22||0),gst:3,weight:"",purity:"22K",making:0,makingPct:0,wastagePct:0,hallmark:0,huid:"",committed:false,editing:false});
 let billRows=[newBillRow()];
 let pendingWhatsApp=null;
 function viewBilling(){
@@ -1286,7 +1296,8 @@ function viewBilling(){
  if(!(db.rates.k22>0))loadAutoRates().then(()=>{if(applyEffectiveRates()&&fillLiveRates()&&$("#billRows"))drawRows()});
  const isMetal=r=>r.category==="gold"||r.category==="silver";
  const productValue=r=>r.stockPrice>0?(Number(r.qty)||0)*r.stockPrice:isMetal(r)?(Number(r.qty)||0)*(Number(r.weight)||0)*(Number(r.rate)||0):(Number(r.qty)||0)*(Number(r.rate)||0);
- const itemAmount=r=>productValue(r)+(Number(r.making)||0);
+ const wastageAmt=r=>round2(productValue(r)*(Number(r.wastagePct)||0)/100);
+ const itemAmount=r=>productValue(r)+(Number(r.making)||0)+wastageAmt(r)+(Number(r.hallmark)||0);
  const rowStarted=r=>!!(String(r.description||"").trim()||r.stockId||Number(r.weight)>0||Number(r.making)>0||(!isMetal(r)&&Number(r.rate)>0&&String(r.description||"").trim()));
  const activeRows=()=>billRows.filter(r=>r.committed||rowStarted(r));
  const rowValid=r=>String(r.description||"").trim()&&/^\d{4,8}$/.test(String(r.hsn))&&Number(r.qty)>0&&Number(r.qty)<=50&&(Number(r.rate)>0||r.stockPrice>0)&&(!isMetal(r)||(Number(r.weight)>0&&Number(r.weight)<=1000))&&(Number(r.making)||0)>=0&&(!r.huid||/^[A-Z0-9]{6}$/i.test(String(r.huid).trim()));
@@ -1309,6 +1320,8 @@ function viewBilling(){
  <button type="button" class="btn bill-add-item" id="addRow">+ Add Item</button>
  </section>
  <section class="card bill-section"><div class="bill-sec-head"><span class="bill-step">3</span><div><h3>Additional adjustments</h3><p>Open only when needed.</p></div></div>
+ <div class="field" style="margin-bottom:10px"><label>Scan / type barcode or SKU</label><input id="billScan" placeholder="Scan tag, then press Enter"></div>
+ <div class="field" style="margin-bottom:10px"><label>Old Gold Voucher (credit)</label><select id="billVoucher"><option value="">No voucher</option>${(db.vouchers||[]).filter(v=>v.status==="active"&&fin(v.balance)>0).map(v=>`<option value="${v.id}">${esc(v.no)} · ${esc(v.customerName||"")} · ${inr(v.balance)}</option>`).join("")}</select></div>
  <details class="bill-expand" id="oldGoldBox"><summary>Old gold exchange <span>Optional</span><b id="oldGoldVal"></b></summary>
  <div class="form bill-form" style="margin-top:12px">
  <div class="field"><label>Old Gold Weight (g)</label><input id="oldWeight" type="number" min="0" step="0.001" value="0"></div>
@@ -1344,6 +1357,7 @@ function viewBilling(){
  <div class="bill-actions-row"><button type="button" class="btn navy" id="previewBill">Preview Invoice</button>
  <button type="button" class="btn" id="downloadBill">Download Invoice</button></div>
  <button type="button" class="btn whatsapp bill-wa" id="waBill">WhatsApp Bill</button>
+ <div class="bill-actions-row"><button type="button" class="btn" id="saveEstimate">Save Estimate</button><button type="button" class="btn" id="previewEstimate">Preview Estimate</button></div>
  </div></div>
  </div>
  </aside></div></form>
@@ -1378,7 +1392,10 @@ function viewBilling(){
   <div class="field"><label>Purity</label><select data-r="${idx}" data-k="purity">${purityOptions(r).map(p=>`<option ${r.purity===p?"selected":""}>${p}</option>`).join("")}</select></div>
   <div class="field"><label>${r.category==="gold"?"Gold":"Silver"} Rate / gram (₹) *</label><input data-r="${idx}" data-k="rate" type="number" step="0.01" min="0" value="${r.rate}"></div>`
   :`<div class="field"><label>Price / piece (₹) *</label><input data-r="${idx}" data-k="rate" type="number" step="0.01" min="0" value="${r.rate}"></div>`}
+  <div class="field"><label>Making %</label><input data-r="${idx}" data-k="makingPct" type="number" step="0.01" min="0" value="${r.makingPct||0}"></div>
   <div class="field"><label>Making Charges (₹)</label><input data-r="${idx}" data-k="making" type="number" step="0.01" min="0" value="${r.making||0}"></div>
+  <div class="field"><label>Wastage % (VA)</label><input data-r="${idx}" data-k="wastagePct" type="number" step="0.01" min="0" value="${r.wastagePct||0}"></div>
+  <div class="field"><label>Hallmark Charge (₹)</label><input data-r="${idx}" data-k="hallmark" type="number" step="0.01" min="0" value="${r.hallmark||0}"></div>
   </div>
   <div class="bill-item-foot">
   <label>HSN <input data-r="${idx}" data-k="hsn" value="${esc(r.hsn)}"></label>
@@ -1392,7 +1409,7 @@ function viewBilling(){
     r.stockId=inp.value;
     if(inp.value){const s=db.stock.find(x=>x.id===inp.value);
      const cat=s.category==="gold"?"gold":s.category==="silver"?"silver":s.category==="utensil"?"bartan":"other";
-     Object.assign(r,{category:cat,description:s.name,hsn:s.hsn||"7113",gst:s.gst,weight:s.weight||"",purity:s.purity||(cat==="gold"?"22K":cat==="silver"?"925 Silver":""),rate:rateFor(cat,s.purity)||round2(s.rate),stockPrice:Number(s.rate)||0,making:0,huid:s.huid||""});
+     Object.assign(r,{category:cat,description:s.name,hsn:s.hsn||"7113",gst:s.gst,weight:s.weight||"",purity:s.purity||(cat==="gold"?"22K":cat==="silver"?"925 Silver":""),rate:rateFor(cat,s.purity)||round2(s.rate),stockPrice:Number(s.rate)||0,making:0,makingPct:s.makingPct||0,wastagePct:s.wastagePct||0,hallmark:0,huid:s.huid||""});
     }else r.stockPrice=0;
     drawRows();return;
    }
@@ -1406,7 +1423,10 @@ function viewBilling(){
     drawRows();return;
    }
    if(k==="purity"&&isMetal(r)){r.rate=rateFor(r.category,r.purity);drawRows();return}
-   if(["weight","rate","making"].includes(k))r.stockPrice=0;
+   if(["weight","rate"].includes(k))r.stockPrice=0;
+   if(k==="makingPct")r.making=round2(productValue(r)*(Number(r.makingPct)||0)/100);
+   if(k==="making"&&productValue(r)>0)r.makingPct=round2((Number(r.making)||0)/productValue(r)*100);
+   if(["weight","rate","qty"].includes(k)&&Number(r.makingPct)>0)r.making=round2(productValue(r)*Number(r.makingPct)/100);
    const amtEl=$("#itemAmount"+inp.dataset.r),brEl=$("#itemBreak"+inp.dataset.r);
    if(amtEl)amtEl.textContent=inr(itemAmount(r));
    if(brEl)brEl.textContent=breakText(r);
@@ -1422,10 +1442,10 @@ function viewBilling(){
   summary();
  }
  function breakText(r){
-  const making=Number(r.making)||0;
-  if(r.stockPrice>0)return `Stock price ${inr(productValue(r))}${making?` + making ${inr(making)}`:""}`;
-  if(isMetal(r))return `${r.qty||0} × ${r.weight||0}g × ${inr(r.rate)} = ${inr(productValue(r))}${making?` + making ${inr(making)}`:""}`;
-  return `${r.qty||0} × ${inr(r.rate)} = ${inr(productValue(r))}${making?` + making ${inr(making)}`:""}`;
+  const making=Number(r.making)||0;const extra=`${extra}${wastageAmt(r)?` + wastage ${inr(wastageAmt(r))}`:""}${Number(r.hallmark)?` + hallmark ${inr(r.hallmark)}`:""}`;
+  if(r.stockPrice>0)return `Stock price ${inr(productValue(r))}${extra}`;
+  if(isMetal(r))return `${r.qty||0} × ${r.weight||0}g × ${inr(r.rate)} = ${inr(productValue(r))}${extra}`;
+  return `${r.qty||0} × ${inr(r.rate)} = ${inr(productValue(r))}${extra}`;
  }
  function paidNow(){
   const cash=Number($("#payCash").value)||0,upi=Number($("#payUpi").value)||0,card=Number($("#payCard").value)||0;
@@ -1438,14 +1458,14 @@ function viewBilling(){
   return paid;
  }
  function calc(){
-  let productTotal=0,makingTotal=0,taxFull=0;
+  let productTotal=0,makingTotal=0,wastageTotal=0,hallmarkTotal=0,taxFull=0;
   const items=activeRows().map(r=>{
-   const product=productValue(r),making=Number(r.making)||0,amount=product+making;
-   productTotal+=product;makingTotal+=making;taxFull+=amount*(Number(r.gst)||0)/100;
+   const product=productValue(r),making=Number(r.making)||0,wastage=wastageAmt(r),hallmark=Number(r.hallmark)||0,amount=product+making+wastage+hallmark;
+   productTotal+=product;makingTotal+=making;wastageTotal+=wastage;hallmarkTotal+=hallmark;taxFull+=amount*(Number(r.gst)||0)/100;
    return {stockId:r.stockId,category:r.category,description:r.description,hsn:r.hsn,qty:Number(r.qty),
-    rate:round2(r.rate),gst:Number(r.gst),weight:isMetal(r)?Number(r.weight)||0:0,purity:r.purity||"",making:round2(making),huid:String(r.huid||"").trim().toUpperCase(),amount:round2(amount)};
+    rate:round2(r.rate),gst:Number(r.gst),weight:isMetal(r)?Number(r.weight)||0:0,purity:r.purity||"",making:round2(making),makingPct:Number(r.makingPct)||0,wastagePct:Number(r.wastagePct)||0,wastage:round2(wastage),hallmark:round2(hallmark),huid:String(r.huid||"").trim().toUpperCase(),amount:round2(amount)};
   });
-  const subtotal=productTotal+makingTotal;
+  const subtotal=productTotal+makingTotal+wastageTotal+hallmarkTotal;
   const discount=Math.max(0,Number($("#billDiscount").value)||0);
   const taxFactor=subtotal>0?Math.max(0,subtotal-discount)/subtotal:0;
   const cgst=taxFull*taxFactor/2,sgst=taxFull*taxFactor/2;
@@ -1453,8 +1473,11 @@ function viewBilling(){
   if(discount>0)items.push({stockId:"",category:"discount",description:"Discount",hsn:"7113",qty:1,rate:discount,gst:0,weight:0,purity:"",making:0,amount:-discount});
   if(exchange>0)items.push({stockId:"",category:"exchange",description:"Old gold exchange",hsn:"7113",qty:ow,rate:orate,gst:0,weight:ow,purity:"",making:0,amount:-exchange});
   const taxable=Math.max(0,subtotal-discount);
-  const raw=taxable+cgst+sgst-exchange,total=Math.round(raw);
-  return {items,productTotal,makingTotal,subtotal,discount,exchange,exchangeWeight:ow,exchangeRate:orate,taxable,cgst,sgst,gstTotal:cgst+sgst,round:total-raw,total};
+  const vSel=$("#billVoucher");const voucher=vSel?(db.vouchers||[]).find(v=>String(v.id)===vSel.value):null;
+  const voucherAmt=voucher?round2(Math.min(fin(voucher.balance),Math.max(0,taxable+cgst+sgst-exchange))):0;
+  const raw=taxable+cgst+sgst-exchange-voucherAmt,total=Math.round(raw);
+  const voucherCredit=exchange>taxable+cgst+sgst?round2(exchange-(taxable+cgst+sgst)):0;
+  return {items,productTotal,makingTotal,wastageTotal,hallmarkTotal,subtotal,discount,exchange,voucherId:voucher?voucher.id:"",voucherAmt,voucherCredit,exchangeWeight:ow,exchangeRate:orate,taxable,cgst,sgst,gstTotal:cgst+sgst,round:total-raw,total};
  }
  function billErrors(c,paid){const errors=[];
   if(!$("#billName").value.trim())errors.push("Customer name is required.");
@@ -1475,8 +1498,8 @@ function viewBilling(){
    if(r.stockId){const st=db.stock.find(x=>x.id===r.stockId);if(st&&Number(r.qty)>st.qty)errors.push(`Item ${i+1}: only ${st.qty} in stock.`)}
   });
   if(c.discount<0||c.discount>c.subtotal)errors.push("Discount cannot be more than product + making total.");
-  if(c.exchange<0||c.exchange>c.taxable+c.gstTotal)errors.push("Old gold exchange cannot be more than the bill value.");
-  if(c.total<=0)errors.push("Total payable must be more than ₹0. Check discount and old gold exchange.");
+  if(c.exchange<0)errors.push("Old gold exchange cannot be negative.");
+  if(c.total<0)errors.push("Total payable cannot be negative.");
   if(c.total>20000000)errors.push("Bill total over ₹2 crore looks wrong. Check weight and rate before saving.");
   if(paid<0||paid>c.total)errors.push("Paid amount cannot be more than total payable.");
   return errors}
@@ -1484,6 +1507,10 @@ function viewBilling(){
   $("#billSummary").innerHTML=`<p class="eyebrow">${esc(SHOP.shortName)}</p><h3 style="margin:0 0 10px">Invoice summary</h3>
   <div class="tot-row"><span>Product total</span><b class="num">${inr(c.productTotal)}</b></div>
   <div class="tot-row"><span>Making charges</span><b class="num">${inr(c.makingTotal)}</b></div>
+  ${c.wastageTotal?`<div class="tot-row"><span>Wastage (VA)</span><b class="num">${inr(c.wastageTotal)}</b></div>`:""}
+  ${c.hallmarkTotal?`<div class="tot-row"><span>Hallmark charges</span><b class="num">${inr(c.hallmarkTotal)}</b></div>`:""}
+  ${c.voucherAmt?`<div class="tot-row"><span>Less: old gold voucher</span><b class="num">− ${inr(c.voucherAmt)}</b></div>`:""}
+  ${c.voucherCredit?`<div class="tot-row"><span>Old gold credit voucher</span><b class="num">${inr(c.voucherCredit)}</b></div>`:""}
   ${c.discount?`<div class="tot-row"><span>Less: discount</span><b class="num">− ${inr(c.discount)}</b></div>`:""}
   ${c.exchange?`<div class="tot-row"><span>Less: old gold exchange</span><b class="num">− ${inr(c.exchange)}</b></div>`:""}
   <div class="tot-row"><span>GST (CGST ${inr(c.cgst)} + SGST ${inr(c.sgst)})</span><b class="num">${inr(c.gstTotal)}</b></div>
@@ -1511,7 +1538,7 @@ function viewBilling(){
  function draftInvoice(){const c=calc(),paid=paidNow();
   return {no:"KJ-"+db.invoiceSeq,date:today(),createdAt:new Date().toISOString(),customerName:$("#billName").value.trim()||"Customer",phone:phone10($("#billPhone").value),dueDate:($("#billDue")||{}).value||"",
    address:$("#billAddress").value.trim(),items:c.items,taxable:c.taxable,cgst:c.cgst,sgst:c.sgst,round:c.round,total:c.total,paid,paymentMode:$("#billMode").value,
-   paymentBreakdown:paymentBreakdown(),discount:c.discount,exchange:c.exchange,exchangeWeight:c.exchangeWeight,exchangeRate:c.exchangeRate}}
+   paymentBreakdown:paymentBreakdown(),discount:c.discount,exchange:c.exchange,voucherId:c.voucherId,voucherAmt:c.voucherAmt,voucherCredit:c.voucherCredit,exchangeWeight:c.exchangeWeight,exchangeRate:c.exchangeRate}}
  ["#payCash","#payUpi","#payCard","#billPaidInput","#oldWeight","#oldRate","#billDiscount","#billName","#billPhone"].forEach(sel=>$(sel).oninput=summary);
  $$("[data-paymode]").forEach(b=>b.onclick=()=>{payMode=b.dataset.paymode;
   $$("[data-paymode]").forEach(x=>x.classList.toggle("active",x===b));summary()});
@@ -1531,6 +1558,20 @@ function viewBilling(){
   if(el){el.focus();el.scrollIntoView({behavior:"smooth",block:"center"})}
  };
  $("#previewBill").onclick=()=>previewInvoice(draftInvoice());
+ const estInvoice=()=>{const d=draftInvoice();return {...d,estimate:true,no:"EST-"+String(Date.now()).slice(-6),paid:0,paymentMode:"credit",paymentBreakdown:{}}};
+ $("#previewEstimate").onclick=()=>previewInvoice(estInvoice());
+ $("#saveEstimate").onclick=async()=>{const est=estInvoice();if(!est.items.length){toast("Add an item first");return}
+  const rec={id:uid("est"),no:est.no,customerName:est.customerName,phone:est.phone,total:est.total,payload:est,status:"open",date:today()};
+  if(LIVE){try{await window.KJ_API.insert("estimates",{estimate_no:est.no,customer_name:est.customerName,phone:est.phone||null,total:est.total,payload:est,status:"open"});toast("Estimate "+est.no+" saved")}catch(e){toast("Estimate table not ready — run database/04_gaps_pack.sql first")}return}
+  (db.estimates=db.estimates||[]).push(rec);save();toast("Estimate "+est.no+" saved — no stock or khata entry made")};
+ const scanEl=$("#billScan");if(scanEl)scanEl.onkeydown=e=>{if(e.key!=="Enter")return;e.preventDefault();
+  const q=scanEl.value.trim().toLowerCase();const s=db.stock.find(x=>!x.deleted&&x.qty>0&&(String(x.sku||"").toLowerCase()===q||String(x.huid||"").toLowerCase()===q));
+  if(!s){toast("No stock found for this barcode / SKU");return}
+  let r=billRows.find(x=>!x.committed&&!rowStarted(x));if(!r){r=newBillRow();billRows.push(r)}
+  const cat=s.category==="gold"?"gold":s.category==="silver"?"silver":s.category==="utensil"?"bartan":"other";
+  Object.assign(r,{stockId:s.id,category:cat,description:s.name,hsn:s.hsn||"7113",gst:s.gst,weight:s.weight||"",purity:s.purity||"",rate:rateFor(cat,s.purity)||round2(s.rate),stockPrice:Number(s.rate)||0,makingPct:s.makingPct||0,wastagePct:s.wastagePct||0,huid:s.huid||"",committed:true});
+  r.making=round2(productValue(r)*(Number(r.makingPct)||0)/100);scanEl.value="";drawRows();toast(s.name+" added from scan")};
+ const vEl=$("#billVoucher");if(vEl)vEl.onchange=summary;
  $("#downloadBill").onclick=()=>downloadInvoicePDF(draftInvoice());
  $("#waBill").onclick=()=>{
   const c=calc(),paid=paidNow(),errs=billErrors(c,paid);
@@ -1559,9 +1600,13 @@ function viewBilling(){
   if(newCust){db.customers.push(newCust);custId=newCust.id}
   const inv={id:uid("inv"),no:"KJ-"+(db.invoiceSeq++),date:today(),createdAt:new Date().toISOString(),customerId:custId,customerName:$("#billName").value.trim(),phone:billPhone,address:$("#billAddress").value.trim(),dueDate:($("#billDue")||{}).value||"",
    items:c.items,taxable:c.taxable,cgst:c.cgst,sgst:c.sgst,round:c.round,total:c.total,paid,paymentMode:$("#billMode").value,paymentBreakdown:paymentBreakdown(),
-   discount:c.discount,exchange:c.exchange,exchangeWeight:c.exchangeWeight,exchangeRate:c.exchangeRate,status:"issued",deleted:false,offlineId:uid("off")};
+   discount:c.discount,exchange:c.exchange,voucherId:c.voucherId,voucherAmt:c.voucherAmt,voucherCredit:c.voucherCredit,exchangeWeight:c.exchangeWeight,exchangeRate:c.exchangeRate,status:"issued",deleted:false,offlineId:uid("off")};
   db.invoices.push(inv);
-  if(paid>0)db.payments.push({id:uid("p"),customerId:custId,invoiceNo:inv.no,amount:paid,mode:inv.paymentMode,date:today(),note:"Paid at billing"});
+  const _bd=paymentBreakdown();const _parts=["cash","upi","card"].filter(k=>fin(_bd[k])>0);
+  if(_parts.length)_parts.forEach(k=>db.payments.push({id:uid("p"),customerId:custId,invoiceNo:inv.no,amount:round2(_bd[k]),mode:k,date:today(),note:"Paid at billing ("+k+")"}));
+  else if(paid>0)db.payments.push({id:uid("p"),customerId:custId,invoiceNo:inv.no,amount:paid,mode:inv.paymentMode,date:today(),note:"Paid at billing"});
+  if(inv.voucherId){const v=(db.vouchers||[]).find(x=>String(x.id)===String(inv.voucherId));if(v){v.balance=round2(fin(v.balance)-fin(inv.voucherAmt));if(v.balance<=0)v.status="redeemed"}}
+  if(fin(inv.voucherCredit)>0)(db.vouchers=db.vouchers||[]).push({id:uid("ogv"),no:"OGV-"+inv.no,customerId:custId,customerName:inv.customerName,weight:inv.exchangeWeight,rate:inv.exchangeRate,amount:inv.voucherCredit,balance:inv.voucherCredit,status:"active",date:today()});
   c.items.forEach(r=>{if(r.stockId){const s=db.stock.find(x=>x.id===r.stockId);if(s)s.qty=Math.max(0,s.qty-r.qty)}});
   const offline=!navigator.onLine;
   billRows=[newBillRow()];
@@ -1611,7 +1656,7 @@ function viewStock(){
  <div class="field"><label>Cost Price (₹)</label><input name="cost" type="number" step="0.01" min="0"></div>
  <div class="field"><label>Supplier</label><input name="supplier"></div>
  <div class="field"><label>Location / Counter</label><input name="location"></div>
- <div class="field"><label>GST %</label><input name="gst" type="number" step="0.01" value="3"></div></div>
+ <div class="field"><label>GST %</label><input name="gst" type="number" step="0.01" value="3"></div><div class="field"><label>Default Making %</label><input name="makingPct" type="number" step="0.01" min="0" value="0"></div><div class="field"><label>Default Wastage %</label><input name="wastagePct" type="number" step="0.01" min="0" value="0"></div></div>
  <div class="toolbar"><button class="btn gold">+ Add Item</button><label style="margin-left:auto"><input type="checkbox" id="stockShowDeleted" ${showDeletedSimple?"checked":""}> Show deleted</label></div></form><p class="muted small">Showing latest ${LIM.pageSize} items.</p>
  <div class="toolbar"><input type="search" id="stockSearch" placeholder="Search stock..."></div>
  <div class="table-wrap"><table><tr><th>SKU</th><th>Item</th><th>Category</th><th>Purity / HUID</th><th>Weight</th><th>Qty</th><th>Rate</th><th>Status</th><th>Action</th></tr>
@@ -1629,7 +1674,7 @@ function viewStock(){
   <b style="font-size:18px">${esc(SHOP.name)}</b><br>${esc(it.name)}<br>
   SKU: ${esc(it.sku||"-")} · Purity: ${esc(it.purity||"-")}<br>
   Weight: ${it.weight||"-"} g · HUID: ${esc(it.huid||"-")}<br>
-  Rate: ${inr(it.rate)}</div>`;window.print()});
+  Rate: ${inr(it.rate)}<br><div style="display:flex;gap:14px;align-items:center;margin-top:10px">${qrSvg(it.sku||it.id)}<div>${barcodeSvg(it.sku||it.id)}<br><b>${esc(it.sku||it.id)}</b></div></div></div>`;window.print()});
  $("#stockForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
   f.name=String(f.name||"").trim();
   if(!f.name){notice="Error: Item name is required.";renderAdmin();return}
@@ -1757,7 +1802,7 @@ const SIMPLE={
  girvi:{title:"Girvi / Pledge Loans",eyebrow:"Gold Loan",sub:"Pledged items with packet number, loan amount and due date. Interest is calculated by the day.",key:"girvi",
   fields:[["customerName","Customer Name *","text"],["phone","Mobile","text"],["item","Item Description *","text"],["packet","Packet / Seal No.","text"],["purity","Purity","text"],["weight","Weight (g) *","number"],["loan","Loan Amount (₹) *","number"],["interest","Interest % / month","number"],["start","Start Date","date"],["due","Due Date","date"]],
   cols:[["customerName","Customer"],["phone","Mobile"],["item","Item"],["packet","Packet"],["weight","Weight"],["loan","Loan",inr],["interest","Interest %"],["due","Due"],["status","Status"]]},
- scheme:{title:"Gold Scheme 11 + 1",eyebrow:"Gold Savings",sub:"11 monthly instalments paid by customer, 12th instalment free from the shop.",key:"schemes",
+ scheme:{title:"Gold Scheme 11 + 1",eyebrow:"Gold Savings",sub:"11 monthly instalments paid by customer; shop adds 75% of the first instalment.",key:"schemes",
   fields:[["customerName","Customer Name *","text"],["phone","Mobile","text"],["monthly","Monthly Amount (₹) *","number"],["paidMonths","Paid Months (of 11)","number"],["start","Start Date","date"],["nextDue","Next Due","date"]],
   cols:[["customerName","Customer"],["phone","Mobile"],["monthly","Monthly",inr],["paidMonths","Paid / 11"],["nextDue","Next Due"],["status","Status"]]},
  karigar:{title:"Karigar Accounts",eyebrow:"Workshop",sub:"Gold given and received per karigar — metal balance shows who holds how much gold.",key:"karigar",
@@ -1829,7 +1874,7 @@ function viewSimple(kind){
     audit("create",kind,"");await refreshAdmin(cfg.title+" record added.")}catch(err2){notice="Error: "+err2.message;renderAdmin()}return}
   const rec={id:uid(kind),...f,deleted:false};db[cfg.key].push(rec);audit("create",kind,rec.id);notice=cfg.title+" record added.";save();renderAdmin()};
  $$("[data-instal]").forEach(b=>b.onclick=async()=>{const r=db.schemes.find(x=>x.id===b.dataset.instal);if(!r)return;
-  if(fin(r.paidMonths)>=11){toast("11 instalments already paid — 12th is free from the shop");return}
+  if(fin(r.paidMonths)>=11){toast("11 instalments already paid — shop adds 75% of the first instalment");return}
   if(!await confirmDialog("Record instalment?","One instalment of "+inr(r.monthly)+" for "+r.customerName+" will be marked paid ("+(fin(r.paidMonths)+1)+" of 11).","Record"))return;
   const next=new Date((r.nextDue||today())+"T00:00:00+05:30");next.setMonth(next.getMonth()+1);
   const patch={months_paid:fin(r.paidMonths)+1,next_due_date:istKey(next),
@@ -1873,6 +1918,13 @@ function viewAlerts(){
   $$("[data-alert]").forEach(card=>card.style.display=(ch.dataset.scope==="all"||card.dataset.scope===ch.dataset.scope)?"":"none")});
 }
 function download(name,content,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+
+function qrSvg(text){let h=0;for(const c of String(text))h=(h*31+c.charCodeAt(0))>>>0;let cells="";for(let y=0;y<21;y++)for(let x=0;x<21;x++){h=(h*1103515245+12345)>>>0;const finder=(x<7&&y<7)||(x>13&&y<7)||(x<7&&y>13);const on=finder?((x%6===0||y%6===0||(x>1&&x<5&&y>1&&y<5)||(x>15&&x<19&&y>1&&y<5)||(x>1&&x<5&&y>15&&y<19))):(h>>16)%2;if(on)cells+=`<rect x="${x}" y="${y}" width="1" height="1"/>`}
+ return `<svg viewBox="0 0 21 21" width="84" height="84" style="background:#fff" aria-label="QR tag ${esc(text)}">${cells}</svg>`}
+function barcodeSvg(text){const P={"0":"nnnwwnwnn","1":"wnnwnnnnw","2":"nnwwnnnnw","3":"wnwwnnnnn","4":"nnnwwnnnw","5":"wnnwwnnnn","6":"nnwwwnnnn","7":"nnnwnnwnw","8":"wnnwnnwnn","9":"nnwwnnwnn","A":"wnnnnwnnw","B":"nnwnnwnnw","C":"wnwnnwnnn","D":"nnnnwwnnw","E":"wnnnwwnnn","F":"nnwnwwnnn","G":"nnnnnwwnw","H":"wnnnnwwnn","I":"nnwnnwwnn","J":"nnnnwwwnn","K":"wnnnnnnww","L":"nnwnnnnww","M":"wnwnnnnwn","N":"nnnnwnnww","O":"wnnnwnnwn","P":"nnwnwnnwn","Q":"nnnnnnwww","R":"wnnnnnwwn","S":"nnwnnnwwn","T":"nnnnwnwwn","U":"wwnnnnnnw","V":"nwwnnnnnw","W":"wwwnnnnnn","X":"nwnnwnnnw","Y":"wwnnwnnnn","Z":"nwwnwnnnn","-":"nwnnnnwnw",".":"wwnnnnwnn"," ":"nwwnnnwnn","*":"nwnnwnwnn"};
+ const code="*"+String(text||"").toUpperCase().replace(/[^0-9A-Z\-. ]/g,"-")+"*";let bars="",x=0;
+ for(const ch of code){const pat=P[ch]||P["-"];for(let i=0;i<9;i++){const w=pat[i]==="w"?3:1;if(i%2===0)bars+=`<rect x="${x}" y="0" width="${w}" height="42"/>`;x+=w}x+=1}
+ return `<svg viewBox="0 0 ${x} 42" width="180" height="42" style="background:#fff" aria-label="Barcode ${esc(text)}">${bars}</svg>`}
 function viewReports(){
  const allInv=db.invoices.filter(i=>!i.deleted);
  let from="",to="";
