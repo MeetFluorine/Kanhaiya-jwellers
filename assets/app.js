@@ -76,6 +76,152 @@ let session=LIVE?null:JSON.parse(sessionStorage.getItem("kj_session")||"null");
 let adminLoaded=false, adminLoading=false;
 let adminTab="dashboard", notice="", noticeKind="error";
 let recoveryTokens=null, recoveryError="";
+// ---- Login: mobile-or-email ID + same-browser passcode quick unlock ----
+// Full login (mobile/email + password) is required on a new browser and
+// again after FULL_LOGIN_MS. Within that window, on THIS browser only, a
+// 4-6 digit passcode unlocks after Logout/Lock or PASS_IDLE_MS inactivity.
+// Passcode is stored only as a PBKDF2 hash (never plain). 5 wrong tries
+// wipe the passcode + stored session and force a full login.
+const AUTH_CFG=CFG.login||{};
+const PASS_IDLE_MS=(AUTH_CFG.passcodeIdleMinutes||30)*60000;
+const FULL_LOGIN_MS=(AUTH_CFG.fullLoginHours||12)*3600000;
+const lsGet=k=>{try{return JSON.parse(localStorage.getItem(k)||"null")}catch(e){return null}};
+const lsSet=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+let authMeta=lsGet("kj_auth_meta");   // {userKey,name,role,fullAuthAt,lastActiveAt,locked}
+let passRec=lsGet("kj_passcode");     // {salt,hash,iter,userKey,name,role,setAt,attempts}
+let passcodePromptSkipped=false, forceFullLogin=false;
+function loginEmailFor(input){
+ const raw=String(input||"").trim();
+ if(raw.includes("@"))return raw.toLowerCase();
+ const map={};
+ [SHOP.whatsapp,SHOP.mobile2].forEach(n=>{if(n&&AUTH_CFG.ownerEmail)map[phone10(n)]=String(AUTH_CFG.ownerEmail).toLowerCase()});
+ (AUTH_CFG.users||[]).forEach(u=>{if(u&&u.mobile&&u.email)map[phone10(u.mobile)]=String(u.email).toLowerCase()});
+ return map[phone10(raw)]||null;
+}
+function currentUserKey(){
+ if(LIVE){const st=window.KJ_API.session();return st&&st.user?String(st.user.id||st.user.email||""):""}
+ return session?String(session.role||""):"";
+}
+function markFullAuth(){
+ const key=currentUserKey();
+ if(passRec&&passRec.userKey&&key&&passRec.userKey!==key){passRec=null;lsSet("kj_passcode",null)}
+ const now=Date.now();
+ authMeta={userKey:key,name:session?session.name:"",role:session?session.role:"",fullAuthAt:now,lastActiveAt:now,locked:false};
+ lsSet("kj_auth_meta",authMeta);forceFullLogin=false;passcodePromptSkipped=false;
+}
+function touchActivity(){
+ if(!session||!authMeta||authMeta.locked)return;
+ const now=Date.now();
+ if(now-(authMeta.lastActiveAt||0)>60000){authMeta.lastActiveAt=now;lsSet("kj_auth_meta",authMeta)}
+}
+["click","keydown","touchstart"].forEach(ev=>document.addEventListener(ev,touchActivity,{passive:true}));
+const hasStoredSession=()=>LIVE?!!window.KJ_API.session():!!sessionStorage.getItem("kj_session");
+const fullLoginExpired=()=>!!(authMeta&&authMeta.fullAuthAt&&Date.now()-authMeta.fullAuthAt>=FULL_LOGIN_MS);
+const idleTooLong=()=>!!(authMeta&&Date.now()-(authMeta.lastActiveAt||0)>PASS_IDLE_MS);
+function quickUnlockAvailable(){
+ return !!(passRec&&authMeta&&authMeta.fullAuthAt&&!fullLoginExpired()&&hasStoredSession()
+  &&(!passRec.userKey||!authMeta.userKey||passRec.userKey===authMeta.userKey));
+}
+const b64=bytes=>btoa(String.fromCharCode.apply(null,[...bytes]));
+const unb64=str=>Uint8Array.from(atob(str),c=>c.charCodeAt(0));
+async function hashPasscode(pin,saltB64,iter){
+ const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(String(pin)),"PBKDF2",false,["deriveBits"]);
+ const bits=await crypto.subtle.deriveBits({name:"PBKDF2",salt:unb64(saltB64),iterations:iter,hash:"SHA-256"},key,256);
+ return b64(new Uint8Array(bits));
+}
+async function setPasscode(pin){
+ if(!/^\d{4,6}$/.test(String(pin)))throw new Error("Passcode must be 4 to 6 digits.");
+ const salt=b64(crypto.getRandomValues(new Uint8Array(16))),iter=120000;
+ passRec={salt,hash:await hashPasscode(pin,salt,iter),iter,
+  userKey:currentUserKey()||(authMeta&&authMeta.userKey)||"",
+  name:session?session.name:"",role:session?session.role:"",setAt:Date.now(),attempts:0};
+ lsSet("kj_passcode",passRec);
+}
+async function verifyPasscode(pin){
+ if(!passRec)return false;
+ const h=await hashPasscode(pin,passRec.salt,passRec.iter||120000);
+ let diff=h.length^passRec.hash.length;
+ for(let i=0;i<Math.min(h.length,passRec.hash.length);i++)diff|=h.charCodeAt(i)^passRec.hash.charCodeAt(i);
+ return diff===0;
+}
+function clearStoredSession(){
+ if(LIVE){try{const pr=window.KJ_API.signOut();if(pr&&pr.catch)pr.catch(()=>{})}catch(e){}
+  if(window.KJ_API.clearSession)window.KJ_API.clearSession()}
+ sessionStorage.removeItem("kj_session");
+}
+function expireStoredSession(msg){
+ clearStoredSession();session=null;adminLoaded=false;authMeta=null;lsSet("kj_auth_meta",null);
+ forceFullLogin=false;notice=msg||"For safety, please login with your mobile / email and password.";noticeKind="error";
+}
+function fullLogout(msg){
+ clearStoredSession();session=null;adminLoaded=false;
+ authMeta=null;passRec=null;lsSet("kj_auth_meta",null);lsSet("kj_passcode",null);
+ forceFullLogin=false;notice=msg||"";noticeKind=msg?"error":"success";renderAdmin();
+}
+function lockNow(){
+ if(!passRec||!authMeta){fullLogout();return}
+ authMeta.locked=true;authMeta.lastActiveAt=Date.now();lsSet("kj_auth_meta",authMeta);
+ session=null;adminLoaded=false;notice="";noticeKind="error";renderAdmin();
+}
+// Local-only idle watcher (no network): lock after inactivity, force full
+// login after the full-login window. Activity resets lastActiveAt above.
+const _idleTimer=setInterval(()=>{
+ if(!session||!authMeta||!location.hash.startsWith("#/admin"))return;
+ if(fullLoginExpired()){expireStoredSession("12 hours complete — please login again with your mobile / email and password.");renderAdmin()}
+ else if(passRec&&idleTooLong())lockNow();
+},60000);
+if(_idleTimer&&_idleTimer.unref)_idleTimer.unref();
+function renderPasscode(){
+ const name=(authMeta&&authMeta.name)||(passRec&&passRec.name)||SHOP.owner;
+ const left=passRec?Math.max(0,5-(passRec.attempts||0)):0;
+ $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="passcodeForm">${loginHead("Welcome back, "+esc(name),"Enter your passcode to unlock the admin panel on this browser.")}
+ ${notice?`<div class="notice ${noticeKind}">${esc(notice)}</div>`:""}
+ <div class="field"><label>Passcode</label><div class="input-wrap pass-wrap"><span class="input-ic">${icon("lock")}</span><input name="pin" type="password" required inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" autocomplete="off" placeholder="Passcode" style="text-align:center;letter-spacing:.35em;font-size:20px"></div></div>
+ ${left<5?`<p class="muted" style="font-size:13px;text-align:center">${left} attempt${left===1?"":"s"} left before full login is required.</p>`:""}
+ <div class="actions"><button class="btn gold login-btn">Unlock</button></div>
+ <a class="login-back" href="#/admin" id="usePassword">Login with mobile / email &amp; password instead</a>
+ <a class="login-back" href="#/admin" id="fullSignOut" style="margin-top:10px;font-size:13px">Sign out completely (removes passcode)</a>
+ <p class="login-secure">${icon("shield")} Quick unlock works only on this browser</p></form></main>`;
+ const pin=$("#passcodeForm [name=pin]");if(pin)pin.focus();
+ $("#usePassword").onclick=e=>{e.preventDefault();forceFullLogin=true;notice="";renderAdmin()};
+ $("#fullSignOut").onclick=e=>{e.preventDefault();fullLogout("Signed out completely. Login with your mobile / email and password.")};
+ $("#passcodeForm").onsubmit=async e=>{e.preventDefault();
+  const val=String(new FormData(e.target).get("pin")||"").trim();
+  let ok=false;try{ok=await verifyPasscode(val)}catch(err){ok=false}
+  if(!ok){
+   passRec.attempts=(passRec.attempts||0)+1;lsSet("kj_passcode",passRec);
+   if(passRec.attempts>=5){fullLogout("Too many wrong passcode attempts. Please login with your mobile / email and password.");return}
+   notice="Wrong passcode. Please try again.";noticeKind="error";renderPasscode();return;
+  }
+  passRec.attempts=0;lsSet("kj_passcode",passRec);
+  authMeta.locked=false;authMeta.lastActiveAt=Date.now();lsSet("kj_auth_meta",authMeta);
+  notice="";noticeKind="error";
+  if(!LIVE){try{session=JSON.parse(sessionStorage.getItem("kj_session")||"null")}catch(err){session=null}
+   if(session)audit("unlock","admin",session.role)}
+  else audit("unlock","admin",authMeta.role||"");
+  renderAdmin()};
+}
+function passcodeBanner(){
+ if(!session||passRec||passcodePromptSkipped)return "";
+ return `<form id="passcodeSetForm" class="card" style="margin-bottom:18px;border:1.5px solid var(--gold2)">
+ <h3>Set a quick-unlock passcode</h3>
+ <p class="muted">On this browser, unlock with a 4–6 digit passcode after logout or ${Math.round(PASS_IDLE_MS/60000)} minutes idle — no need to type mobile/email and password every time. After ${Math.round(FULL_LOGIN_MS/3600000)} hours, full login will be asked again. On any other browser, full login is always required.</p>
+ <div class="form"><div class="field"><label>New passcode</label><input name="pin" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" autocomplete="off" placeholder="4–6 digits" required></div>
+ <div class="field"><label>Confirm passcode</label><input name="pin2" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" autocomplete="off" placeholder="Type again" required></div></div>
+ <div class="toolbar"><button class="btn gold">Set Passcode</button><button type="button" class="btn" id="passcodeSkip">Skip for now</button></div></form>`;
+}
+function bindPasscodeForm(formId){
+ const f=document.getElementById(formId);if(!f)return;
+ const skip=f.querySelector("#passcodeSkip");if(skip)skip.onclick=()=>{passcodePromptSkipped=true;renderAdmin()};
+ f.onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.target);
+  const pin=String(fd.get("pin")||"").trim(),pin2=String(fd.get("pin2")||"").trim();
+  if(pin!==pin2){notice="Error: Both passcodes do not match. Please type again.";renderAdmin();return}
+  try{await setPasscode(pin);audit("update","passcode",session.role,"quick-unlock set");
+   notice="Quick-unlock passcode set for this browser.";noticeKind="success"}
+  catch(err){notice="Error: "+err.message}
+  renderAdmin()};
+}
+
 function save(){if(LIVE){localStorage.setItem("kj_offline_queue",JSON.stringify(db.offlineQueue));return}localStorage.setItem("kj_db_v1",JSON.stringify(db))}
 function audit(action,entity,id,detail){if(LIVE){window.KJ_API.audit(action,entity,id,detail);return}db.audit.unshift({at:new Date().toISOString(),by:session?session.name:"public",action,entity,id,detail:detail||""});db.audit=db.audit.slice(0,300);save()}
 function customerBalance(cid){
@@ -826,7 +972,7 @@ function renderRecovery(){
    recoveryTokens=null;
    const prof=await window.KJ_API.myProfile();
    if(!prof){await window.KJ_API.signOut();notice="Password updated. Please login with your new password.";noticeKind="success";renderAdmin();return}
-   session={name:prof.full_name,role:prof.role};notice="Password updated successfully.";noticeKind="success";
+   session={name:prof.full_name,role:prof.role};markFullAuth();notice="Password updated successfully.";noticeKind="success";
    await loadAdminData();audit("login","admin",session.role);renderAdmin();
   }catch(err){
    notice=(err.message||"Password could not be updated.")+" Request a new reset link from the login page if this link has expired.";
@@ -844,7 +990,8 @@ async function sendPasswordReset(email){
 function bindForgotForm(){
  const back=$("#backLogin");if(back)back.onclick=()=>{recoveryError="";notice="";noticeKind="error";renderAdmin()};
  $("#forgotForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
-  const email=String(f.get("email")||"").trim();
+  const rawId=String(f.get("email")||"").trim();const email=loginEmailFor(rawId);
+  if(!email){notice="Enter the shop mobile number or login email to get the reset link.";noticeKind="error";renderForgot(rawId);return}
   const btn=e.target.querySelector("button");btn.disabled=true;btn.textContent="Sending…";
   try{
    await sendPasswordReset(email);
@@ -855,15 +1002,23 @@ function bindForgotForm(){
  };
 }
 function renderForgot(prefill){
- $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="forgotForm">${loginHead("Forgot password","Enter the shop login email. We will send a link to set a new password.")}
+ $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="forgotForm">${loginHead("Forgot password","Enter the shop mobile number or login email. We will send a link to set a new password.")}
  ${notice?`<div class="notice ${noticeKind}">${esc(notice)}</div>`:""}
- <div class="field"><label>Email</label><div class="input-wrap"><span class="input-ic">${icon("mail")}</span><input name="email" type="email" required autocomplete="email" value="${esc(prefill||"")}" placeholder="Enter shop email"></div></div>
+ <div class="field"><label>Mobile / Email</label><div class="input-wrap"><span class="input-ic">${icon("mail")}</span><input name="email" required autocomplete="username" value="${esc(prefill||"")}" placeholder="Enter mobile number or email"></div></div>
  <div class="actions"><button class="btn gold login-btn">Send Reset Link</button></div><a class="login-back" href="#/admin" id="backLogin">← Back to Login</a><div class="hidden"></div></form></main>`;
  bindForgotForm();
 }
 const TABS=[["dashboard","Dashboard"],["billing","Billing"],["stock","Stock & Tags"],["customers","Customers / Khata"],["alerts","Alerts & WhatsApp"],["girvi","Girvi"],["scheme","Gold Scheme"],["karigar","Karigar"],["orders","Orders / Repair"],["reports","Reports"],["portfolio","Portfolio Manager"],["settings","Settings"]];
 function renderAdmin(){
- if(LIVE&&!session&&window.KJ_API.session()&&!adminLoading){
+ if(hasStoredSession()&&!forceFullLogin){
+  if(!authMeta||fullLoginExpired()){
+   expireStoredSession(fullLoginExpired()?"12 hours complete — please login again with your mobile / email and password.":"For safety, please login with your mobile / email and password.");
+  }else if(quickUnlockAvailable()&&(authMeta.locked||idleTooLong())){
+   if(session){session=null;adminLoaded=false;authMeta.locked=true;lsSet("kj_auth_meta",authMeta)}
+   renderPasscode();return;
+  }
+ }
+ if(LIVE&&!session&&window.KJ_API.session()&&!adminLoading&&!forceFullLogin){
   adminLoading=true;$("#app").innerHTML=`<main class="login-wrap"><div class="notice">Loading…</div></main>`;
   (async()=>{try{await window.KJ_API.refreshIfNeeded();const prof=await window.KJ_API.myProfile();
    if(!prof)throw new Error("This login has no shop profile. Ask the owner to add your role.");
@@ -875,7 +1030,7 @@ function renderAdmin(){
  if(!session){
   $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="loginForm">${loginHead("Welcome back","Login to manage billing, stock, khata, girvi and your public store portfolio.")}
   ${notice?`<div class="notice ${noticeKind}">${esc(notice)}</div>`:""}
-  <div class="field"><label>${LIVE?"Mobile / Email":"User ID"}</label><div class="input-wrap"><span class="input-ic">${icon("mail")}</span><input name="user" required autocomplete="username" placeholder="${LIVE?"Enter shop email":"Enter user ID"}" ${LIVE?'type="email"':""}></div></div>
+  <div class="field"><label>Mobile / Email</label><div class="input-wrap"><span class="input-ic">${icon("mail")}</span><input name="user" required autocomplete="username" placeholder="${LIVE?"Enter mobile number or email":"Enter user ID / mobile"}"></div></div>
   <div class="field"><label>Password</label><div class="input-wrap pass-wrap"><span class="input-ic">${icon("lock")}</span><input name="pass" type="password" required autocomplete="current-password" placeholder="Enter password">${eyeBtn()}</div></div>
   ${LIVE?`<div class="forgot-row"><a href="#/admin" id="forgotLink">Forgot password?</a></div>`:""}
   <div class="actions"><button class="btn gold login-btn">Login to Admin Panel</button></div>
@@ -884,29 +1039,33 @@ function renderAdmin(){
   bindEyes($("#loginForm"));const fl=$("#forgotLink");if(fl)fl.onclick=e=>{e.preventDefault();notice="";noticeKind="error";
    renderForgot(String(($("#loginForm [name=user]")||{}).value||"").trim())};
   $("#loginForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
-   if(LIVE){try{await window.KJ_API.signIn(String(f.get("user")).trim(),f.get("pass"));
+   if(LIVE){try{const email=loginEmailFor(f.get("user"));
+     if(!email)throw new Error("This mobile number is not registered for shop login. Use the shop mobile number or login email.");
+     await window.KJ_API.signIn(email,f.get("pass"));
      const prof=await window.KJ_API.myProfile();
      if(!prof){await window.KJ_API.signOut();throw new Error("This login has no shop profile. Ask the owner to add your role.")}
-     session={name:prof.full_name,role:prof.role};notice="";await loadAdminData();audit("login","admin",session.role);renderAdmin()}
+     session={name:prof.full_name,role:prof.role};markFullAuth();notice="";await loadAdminData();audit("login","admin",session.role);renderAdmin()}
     catch(err){notice=err.message||"Login failed.";noticeKind="error";renderAdmin()}return}
-   if(f.get("pass")!=="demo123"||!["owner","staff"].includes(f.get("user"))){notice="Wrong user ID or password.";renderAdmin();return}
-   session={name:f.get("user")==="owner"?SHOP.owner:"Shop Staff",role:f.get("user")};sessionStorage.setItem("kj_session",JSON.stringify(session));notice="";audit("login","admin",session.role);renderAdmin()};
+   const demoUser=["owner","staff"].includes(f.get("user"))?f.get("user"):(loginEmailFor(f.get("user"))?"owner":null);
+   if(f.get("pass")!=="demo123"||!demoUser){notice="Wrong user ID or password.";renderAdmin();return}
+   session={name:demoUser==="owner"?SHOP.owner:"Shop Staff",role:demoUser};sessionStorage.setItem("kj_session",JSON.stringify(session));markFullAuth();notice="";audit("login","admin",session.role);renderAdmin()};
   return;
  }
  const views={dashboard:viewDashboard,billing:viewBilling,stock:viewStock,customers:viewCustomers,girvi:()=>viewSimple("girvi"),scheme:()=>viewSimple("scheme"),karigar:()=>viewSimple("karigar"),orders:()=>viewSimple("orders"),alerts:viewAlerts,reports:viewReports,portfolio:viewPortfolio,settings:viewSettings};
- $("#app").innerHTML=`<div class="mobile-tabs">${TABS.map(t=>`<button data-tab="${t[0]}" class="${adminTab===t[0]?"active":""}">${t[1]}</button>`).join("")}<button id="logoutM">Logout</button></div>
+ $("#app").innerHTML=`<div class="mobile-tabs">${TABS.map(t=>`<button data-tab="${t[0]}" class="${adminTab===t[0]?"active":""}">${t[1]}</button>`).join("")}<button id="logoutM">${passRec?"Lock":"Logout"}</button></div>
  <div class="admin-shell"><aside class="sidebar">${brandBlock()}
  <nav>${TABS.map(t=>`<button data-tab="${t[0]}" class="${adminTab===t[0]?"active":""}"><span class="ic">${icon(t[0])}</span>${t[1]}</button>`).join("")}</nav>
  <div class="side-rate"><small>Today's Gold Rate · 22K</small>
  <div class="r num">${db.rates.k22?inr(db.rates.k22)+" / g":"Not set"}</div><p>Silver ${db.rates.silver?inr(db.rates.silver)+" / g":"—"} · ${esc(db.rates.updated)}</p>
  <button class="btn gold small" onclick="location.hash='#/'">View Store Website</button>
- <button class="btn small" id="logout">Logout</button>
+ <button class="btn small" id="logout">${passRec?"Lock":"Logout"}</button>
  <div class="muted" style="font-size:12.5px;margin-top:8px;text-align:center">${esc(session.name)} · ${esc(session.role)}</div></div></aside>
- <main class="main">${notice?`<div class="notice ${notice.startsWith("Error")?"error":"success"}">${esc(notice)}</div>`:""}<div id="adminView"></div></main></div>`;
+ <main class="main">${notice?`<div class="notice ${notice.startsWith("Error")?"error":"success"}">${esc(notice)}</div>`:""}${passcodeBanner()}<div id="adminView"></div></main></div>`;
  $$("[data-tab]").forEach(b=>b.onclick=()=>{adminTab=b.dataset.tab;notice="";renderAdmin()});
  const mt=document.querySelector(".mobile-tabs");if(mt&&window.innerWidth<=860){const act=mt.querySelector("button.active");if(act)mt.scrollLeft=Math.max(0,act.offsetLeft-(mt.clientWidth-act.clientWidth)/2)}
- const doLogout=async()=>{if(LIVE)await window.KJ_API.signOut();session=null;adminLoaded=false;notice="";noticeKind="error";sessionStorage.removeItem("kj_session");renderAdmin()};
+ const doLogout=()=>{if(passRec&&authMeta)lockNow();else fullLogout()};
  $("#logout").onclick=doLogout;const lm=$("#logoutM");if(lm)lm.onclick=doLogout;
+ bindPasscodeForm("passcodeSetForm");
  if(LIVE&&!adminLoaded){$("#adminView").innerHTML=`<div class="card"><h3>Loading shop data…</h3><p class="muted">Please wait — sales, stock and khata are loading. Do not enter a bill yet.</p></div>`;return}
  views[adminTab]();enhanceTables($("#adminView"));
 }
@@ -1848,6 +2007,13 @@ function viewSettings(){
  <div class="toolbar"><button class="btn gold" ${owner?"":"disabled"}>Save Shop Details</button>${owner?"":'<span class="muted">Owner only</span>'}</div></form>
  <div class="grid" style="margin-top:18px">
  <div class="card"><h3>Users & Roles</h3><p><strong>Owner:</strong> rates, reports, delete/restore, backup, settings.<br><strong>Staff:</strong> billing, stock view, customer payment, orders.</p><p class="muted">Owner and staff get separate logins with role permissions.</p></div>
+ <form id="passcodeSettingsForm" class="card"><h3>Quick Unlock Passcode (this browser)</h3>
+ <p class="muted">${passRec?"Passcode is set on this browser. After Lock/Logout or "+Math.round(PASS_IDLE_MS/60000)+" minutes idle, only the passcode is needed. After "+Math.round(FULL_LOGIN_MS/3600000)+" hours, mobile/email + password will be asked again.":"No passcode set on this browser yet. Set a 4–6 digit passcode to unlock quickly after logout, without typing mobile/email and password every time."} On any other browser, full login is always required.</p>
+ <div class="form"><div class="field"><label>${passRec?"New passcode":"Passcode"}</label><input name="pin" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" autocomplete="off" placeholder="4–6 digits" required></div>
+ <div class="field"><label>Confirm passcode</label><input name="pin2" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" autocomplete="off" placeholder="Type again" required></div></div>
+ <div class="toolbar"><button class="btn gold">${passRec?"Change Passcode":"Set Passcode"}</button>
+ ${passRec?'<button type="button" class="btn" id="passcodeRemove">Remove Passcode</button>':""}
+ <button type="button" class="btn" id="fullSignOutSettings">Sign Out Completely</button></div></form>
  <div class="card"><h3>Connection Status</h3><p>Mode: <strong>${LIVE?"Connected (live)":"Demo / local mode"}</strong><br>Google Drive backup: <strong>${CFG.backup.googleDriveEnabled?"Connected":"Not connected — download backup from Reports"}</strong></p>
  </div></div>`;
  const ibjaBtn=$("#ibjaFill");if(ibjaBtn)ibjaBtn.onclick=async()=>{ibjaBtn.disabled=true;ibjaBtn.textContent="Fetching IBJA rate…";
@@ -1876,6 +2042,11 @@ function viewSettings(){
     apply();audit("update","shop-settings","1");notice="Shop details saved.";renderAdmin()}
    catch(err){notice="Error: "+err.message;renderAdmin()}return}
   apply();audit("update","shop-settings","1");notice="Shop details saved.";save();renderAdmin()};
+ bindPasscodeForm("passcodeSettingsForm");
+ const pr=$("#passcodeRemove");if(pr)pr.onclick=()=>{passRec=null;lsSet("kj_passcode",null);
+  audit("update","passcode",session.role,"quick-unlock removed");
+  notice="Passcode removed from this browser. Full login will be needed after logout.";noticeKind="success";renderAdmin()};
+ const fs=$("#fullSignOutSettings");if(fs)fs.onclick=()=>fullLogout("Signed out completely. Login with your mobile / email and password.");
 }
 function route(){
  notice="";noticeKind="error";

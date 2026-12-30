@@ -86,6 +86,9 @@
       });
       return body.user;
     },
+    // Local-only session clear (no network): used when the full-login
+    // window expires or passcode attempts run out.
+    clearSession() { setSession(null); },
     async signOut() {
       try { await req("/auth/v1/logout", { method: "POST" }); } catch (e) { /* local clear still applies */ }
       setSession(null);

@@ -18,6 +18,18 @@ window.KJ_CONFIG = {
     anonKey: "sb_publishable_TPJKpoVINb9sR9qpq0GZUg_1vcY9LYF",
     enabled: true
   },
+  // Admin login: user ID can be shop mobile OR email. Both shop numbers
+  // map to the owner login email; add staff entries in users[] if needed
+  // ({mobile:"98...",email:"staff@..."}). Passcode quick unlock works
+  // only on the same browser: after passcodeIdleMinutes idle (or Lock)
+  // only the passcode is asked; after fullLoginHours, mobile/email +
+  // password is required again. New browser always needs full login.
+  login: {
+    ownerEmail: "kanhaiya.jwellers.kj@gmail.com",
+    users: [],
+    passcodeIdleMinutes: 30,
+    fullLoginHours: 12
+  },
   backup: {
     googleDriveEnabled: false, // connect client's Google Drive during handover
     retentionDays: 30
