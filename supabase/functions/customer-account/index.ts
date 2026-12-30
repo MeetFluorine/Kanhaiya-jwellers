@@ -366,7 +366,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     // are included (with status) so the customer can see they were cancelled.
     supabase
       .from("invoices")
-      .select("id,invoice_no,created_at,grand_total,amount_paid,status")
+      .select("id,invoice_no,created_at,taxable_amount,cgst_amount,sgst_amount,round_off,grand_total,amount_paid,payment_mode,status")
       .eq("customer_id", customerId)
       .is("deleted_at", null)
       .in("status", ["issued", "cancelled"])
@@ -429,17 +429,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
   // --- Line items for just those invoices -----------------------------------
   const itemsByInvoiceId = new Map<
     string,
-    { description: string; qty: number | null; rate: number | null; amount: number | null }[]
+    { description: string; hsn: string | null; qty: number | null; rate: number | null; weight_grams: number | null; purity: string | null; making_charge: number | null; gst_percent: number | null; amount: number | null }[]
   >();
 
   if (invoiceRows.length > 0) {
     const { data: itemRows, error: itemsError } = await supabase
       .from("invoice_items")
-      .select("invoice_id,description,qty,rate,amount")
+      .select("invoice_id,description,hsn,qty,rate,weight_grams,purity,making_charge,gst_percent,amount")
       .in(
         "invoice_id",
         invoiceRows.map((inv) => inv.id),
-      );
+      )
+      .limit(500);
 
     if (itemsError) {
       console.error("customer-account: invoice items query failed", itemsError);
@@ -450,8 +451,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
       const list = itemsByInvoiceId.get(item.invoice_id) ?? [];
       list.push({
         description: item.description,
+        hsn: item.hsn,
         qty: toNumber(item.qty),
         rate: toNumber(item.rate),
+        weight_grams: toNumber(item.weight_grams),
+        purity: item.purity,
+        making_charge: toNumber(item.making_charge),
+        gst_percent: toNumber(item.gst_percent),
         amount: toNumber(item.amount),
       });
       itemsByInvoiceId.set(item.invoice_id, list);
@@ -486,6 +492,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
     invoices: invoiceRows.map((inv) => ({
       invoice_no: inv.invoice_no,
       created_at: inv.created_at,
+      taxable_amount: toNumber(inv.taxable_amount),
+      cgst_amount: toNumber(inv.cgst_amount),
+      sgst_amount: toNumber(inv.sgst_amount),
+      round_off: toNumber(inv.round_off),
+      payment_mode: inv.payment_mode,
       grand_total: toNumber(inv.grand_total),
       amount_paid: toNumber(inv.amount_paid),
       status: inv.status,

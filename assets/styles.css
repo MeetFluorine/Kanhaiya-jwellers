@@ -691,3 +691,8 @@ html.js-reveal [data-reveal].revealed{opacity:1;transform:none;transition:opacit
 
 .kj-wa-card{border-top-color:#1faa55}
 .kj-wa-card .btn.whatsapp{text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+
+/* fix pack 30 Dec: anchor offset, skeleton, mobile nav */
+section[id]{scroll-margin-top:150px}
+@media(max-width:900px){.topbar .nav a:not(.btn){display:none}.topbar-inner{flex-wrap:nowrap}}
+.ticker:active .ticker-track{animation-play-state:paused}

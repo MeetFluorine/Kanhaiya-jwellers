@@ -11,7 +11,7 @@ window.KJ_CONFIG = {
     whatsapp: "9546544589",
     mobile2: "9572316690",
     logoText: "KJ",
-    timing: "Please call for today's timing"
+    timing: "Open daily 8 AM – 10 PM"
   },
   supabase: {
     url: "https://hgpyuuvcokqksetnyntw.supabase.co",
