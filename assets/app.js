@@ -752,7 +752,7 @@ function renderHome(){
  <div class="calc-box"><h3 style="margin-top:0">Scheme Calculator</h3>
  <div class="field"><label>Monthly Amount (₹)</label><input id="schemeAmt" type="number" value="5000" min="500" step="500"></div>
  <div class="field" style="margin-top:12px"><label>Scheme</label><input value="11 + 1 (shop adds 75% of 1st instalment)" disabled></div><input id="schemeMonths" type="hidden" value="11">
- <p class="out" style="margin:16px 0 0">You pay 11 instalments: <b id="schemeTotal">${inr(55000)}</b><br><span class="muted">Shop adds 75% of your first instalment (${inr(3750)}) — total value <b id="schemeValue">${inr(58750)}</b>, approx. <span id="schemeGrams">${r.k22? (58750/r.k22).toFixed(2):"—"}</span> g gold at today's 22K rate.</span></p></div>
+ <p class="out" style="margin:16px 0 0">You pay 11 instalments: <b id="schemeTotal">${inr(55000)}</b><br><span class="muted">Shop adds 75% of your first instalment (<span id="schemeBonus">${inr(3750)}</span>) — total value <b id="schemeValue">${inr(58750)}</b>, approx. <span id="schemeGrams">${r.k22? (58750/r.k22).toFixed(2):"—"}</span> g gold at today's 22K rate.</span></p></div>
  </div></div></section>
 
  <section class="section" style="padding-top:10px"><div class="wrap"><div class="link-band">
@@ -799,6 +799,7 @@ function renderHome(){
  const calcScheme=()=>{const a=Math.min(100000,Math.max(0,Number($("#schemeAmt").value)||0));
   $("#schemeTotal").textContent=inr(a*11);
   const sv=$("#schemeValue");if(sv)sv.textContent=inr(a*11+a*0.75);
+ const sb=$("#schemeBonus");if(sb)sb.textContent=inr(a*0.75);
   $("#schemeGrams").textContent=r.k22?((a*11+a*0.75)/r.k22).toFixed(2):"—"};
  $("#schemeAmt").oninput=calcScheme;
 }
@@ -1102,7 +1103,7 @@ function renderAdmin(){
   startAdminLoad(true);return;
  }
  if(!session){
-  $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="loginForm">${loginHead("Welcome back","Login to manage billing, stock, khata, girvi and your public store portfolio.")}
+  $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="loginForm">${loginHead("Welcome back","Login to manage billing, stock, khata and your public store portfolio.")}
   ${notice?`<div class="notice ${noticeKind}">${esc(notice)}</div>`:""}
   <div class="field"><label>Mobile / Email</label><div class="input-wrap"><span class="input-ic">${icon("mail")}</span><input name="user" required autocomplete="username" placeholder="${LIVE?"Enter mobile number or email":"Enter user ID / mobile"}"></div></div>
   <div class="field"><label>Password</label><div class="input-wrap pass-wrap"><span class="input-ic">${icon("lock")}</span><input name="pass" type="password" required autocomplete="current-password" placeholder="Enter password">${eyeBtn()}</div></div>
