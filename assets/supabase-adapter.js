@@ -34,8 +34,24 @@
     // apikey/Authorization defaults (that caused "No API key found in
     // request" on login: opts.headers replaced the computed headers).
     const init = Object.assign({}, opts, { headers: headers(opts.headers) });
-    const res = await fetch(SB.url + path, init);
-    const text = await res.text();
+    delete init.timeoutMs;
+    // Hard timeout on EVERY request: a hung connection must surface as an
+    // error the UI can retry, never as an endless Loading screen.
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeoutMs || 20000) : null;
+    if (ctrl) init.signal = ctrl.signal;
+    let res, text;
+    try {
+      res = await fetch(SB.url + path, init);
+      text = await res.text();
+    } catch (e) {
+      if (e && e.name === "AbortError") {
+        const err = new Error("Server took too long to respond. Check the internet connection and tap Retry.");
+        err.code = "timeout"; throw err;
+      }
+      const err = new Error("Could not reach the server. Check the internet connection and tap Retry.");
+      err.code = "network"; err.cause = e; throw err;
+    } finally { if (timer) clearTimeout(timer); }
     let body = null;
     try { body = text ? JSON.parse(text) : null; } catch (e) { body = text; }
     if (!res.ok) {

@@ -73,7 +73,7 @@ let db;
 if(LIVE){db=emptyDb();try{db.offlineQueue=JSON.parse(localStorage.getItem("kj_offline_queue")||"[]")}catch(e){}}
 else{try{db=JSON.parse(localStorage.getItem("kj_db_v1"))||structuredClone(seed)}catch(e){db=structuredClone(seed)}}
 let session=LIVE?null:JSON.parse(sessionStorage.getItem("kj_session")||"null");
-let adminLoaded=false, adminLoading=false;
+let adminLoaded=false, adminLoading=false, adminLoadError="";
 let adminTab="dashboard", notice="", noticeKind="error";
 let recoveryTokens=null, recoveryError="";
 // ---- Login: mobile-or-email ID + same-browser passcode quick unlock ----
@@ -151,11 +151,11 @@ function clearStoredSession(){
  sessionStorage.removeItem("kj_session");
 }
 function expireStoredSession(msg){
- clearStoredSession();session=null;adminLoaded=false;authMeta=null;lsSet("kj_auth_meta",null);
+ clearStoredSession();session=null;adminLoaded=false;adminLoadError="";authMeta=null;lsSet("kj_auth_meta",null);
  forceFullLogin=false;notice=msg||"For safety, please login with your mobile / email and password.";noticeKind="error";
 }
 function fullLogout(msg){
- clearStoredSession();session=null;adminLoaded=false;
+ clearStoredSession();session=null;adminLoaded=false;adminLoadError="";
  authMeta=null;passRec=null;lsSet("kj_auth_meta",null);lsSet("kj_passcode",null);
  forceFullLogin=false;notice=msg||"";noticeKind=msg?"error":"success";renderAdmin();
 }
@@ -255,7 +255,7 @@ async function loadAutoRates(force){
   if(cached&&cached.rates&&Date.now()-cached.fetchedAtMs<ttl&&!force){autoRates=cached;return cached}
  }catch(e){}
  try{
-  const res=await fetch(CFG.rates.endpoint,{headers:{Accept:"application/json"}});
+  const res=await fetch(CFG.rates.endpoint,{headers:{Accept:"application/json"},signal:typeof AbortSignal!=="undefined"&&AbortSignal.timeout?AbortSignal.timeout(8000):undefined});
   if(!res.ok)throw new Error("rate fetch "+res.status);
   const j=await res.json();
   if(!j.ok||!j.rates||!(j.rates.k22>0))throw new Error("bad rate payload");
@@ -306,12 +306,14 @@ async function loadAdminData(){
  db.orders=orders.map(x=>({id:x.id,customerId:x.customer_id,customerName:x.customer_name,phone:x.phone||"",item:x.item_description,advance:num(x.advance_amount),estimate:num(x.estimated_amount),due:x.due_date||"",status:x.status,deleted:!!x.deleted_at}));
  db.khata={};khata.forEach(k=>db.khata[k.customer_id]={totalPurchases:num(k.total_purchases),totalPaid:num(k.total_paid)});
  db.totals=totals&&totals[0]?{count:num(totals[0].invoice_count),sales:num(totals[0].total_sales),gst:num(totals[0].gst_collected)}:null;
- try{const v=await api.list("old_gold_vouchers",{select:"id,voucher_no,customer_id,customer_name,weight_grams,rate,amount,balance,status,created_at",order:"created_at.desc",limit:L});
-  db.vouchers=v.map(x=>({id:x.id,no:x.voucher_no,customerId:x.customer_id,customerName:x.customer_name,weight:num(x.weight_grams),rate:num(x.rate),amount:num(x.amount),balance:num(x.balance),status:x.status,date:istKey(x.created_at)}))}catch(e){db.vouchers=db.vouchers||[]}
- try{const cb=await api.list("cash_book",{select:"id,entry_date,kind,amount,mode,note,created_at",order:"created_at.desc",limit:L});
-  db.cashbook=cb.map(x=>({id:x.id,date:x.entry_date||istKey(x.created_at),kind:x.kind,amount:num(x.amount),mode:x.mode||"cash",note:x.note||""}))}catch(e){db.cashbook=db.cashbook||[]}
- try{const es=await api.list("estimates",{select:"id,estimate_no,customer_name,phone,total,payload,status,created_at",order:"created_at.desc",limit:L});
-  db.estimates=es.map(x=>({id:x.id,no:x.estimate_no,customerName:x.customer_name,phone:x.phone,total:num(x.total),payload:x.payload,status:x.status,date:istKey(x.created_at)}))}catch(e){db.estimates=db.estimates||[]}
+ // Optional new tables in parallel; a missing/slow one must not hold the dashboard.
+ const [vR,cbR,esR]=await Promise.allSettled([
+  api.list("old_gold_vouchers",{select:"id,voucher_no,customer_id,customer_name,weight_grams,rate,amount,balance,status,created_at",order:"created_at.desc",limit:L}),
+  api.list("cash_book",{select:"id,entry_date,kind,amount,mode,note,created_at",order:"created_at.desc",limit:L}),
+  api.list("estimates",{select:"id,estimate_no,customer_name,phone,total,payload,status,created_at",order:"created_at.desc",limit:L})]);
+ if(vR.status==="fulfilled")db.vouchers=vR.value.map(x=>({id:x.id,no:x.voucher_no,customerId:x.customer_id,customerName:x.customer_name,weight:num(x.weight_grams),rate:num(x.rate),amount:num(x.amount),balance:num(x.balance),status:x.status,date:istKey(x.created_at)}));else db.vouchers=db.vouchers||[];
+ if(cbR.status==="fulfilled")db.cashbook=cbR.value.map(x=>({id:x.id,date:x.entry_date||istKey(x.created_at),kind:x.kind,amount:num(x.amount),mode:x.mode||"cash",note:x.note||""}));else db.cashbook=db.cashbook||[];
+ if(esR.status==="fulfilled")db.estimates=esR.value.map(x=>({id:x.id,no:x.estimate_no,customerName:x.customer_name,phone:x.phone,total:num(x.total),payload:x.payload,status:x.status,date:istKey(x.created_at)}));else db.estimates=db.estimates||[];
  db.audit=auditRows.map(a=>({at:a.created_at,by:"",action:a.action,entity:a.entity,id:a.entity_id||"",detail:(a.detail&&a.detail.note)||""}));
  const st=settings&&settings[0];
  if(st&&st.shop_name){SHOP.name=st.shop_name;if(st.owner_name)SHOP.owner=st.owner_name;if(st.address)SHOP.address=st.address;
@@ -1051,6 +1053,41 @@ function adminLoadingHTML(){
  <div class="side-rate"><small>Today's Gold Rate · 22K</small><span class="sk" style="width:58%;height:22px;margin:8px 0"></span><span class="sk" style="width:82%;height:12px"></span></div></aside>
  <main class="main">${adminSkeletonContent()}</main></div></div>`;
 }
+// Central admin load with visible failure + Retry. A slow/hung server must
+// never leave an endless skeleton: adapter requests time out (20s), the
+// error lands here, and Retry re-runs the whole load. Session is kept on
+// timeout/network errors (no forced re-login loop).
+async function startAdminLoad(restore){
+ if(adminLoading)return;
+ adminLoading=true;adminLoadError="";$("#app").innerHTML=adminLoadingHTML();
+ try{
+  if(restore||!session){
+   await window.KJ_API.refreshIfNeeded();
+   const prof=await window.KJ_API.myProfile();
+   if(!prof)throw new Error("This login has no shop profile. Ask the owner to add your role.");
+   session={name:prof.full_name,role:prof.role};
+  }
+  await loadAdminData();
+ }catch(e){
+  if(session&&(e.code==="timeout"||e.code==="network"||adminLoaded===false&&window.KJ_API.session())){
+   // Logged in but data did not load: keep session, offer Retry.
+   adminLoadError=e.message||"Shop data could not be loaded.";
+  }else{
+   await window.KJ_API.signOut();session=null;notice=e.message||"Login failed.";noticeKind="error";
+  }
+ }
+ adminLoading=false;renderAdmin();
+}
+function renderAdminLoadError(){
+ $("#app").innerHTML=`<main class="login-wrap"><div class="login" role="alert">${loginHead("Dashboard could not load","You are logged in, but shop data did not arrive. Your bills and khata are safe — nothing was changed.")}
+ <div class="notice error">${esc(adminLoadError)}</div>
+ <div class="actions"><button class="btn gold login-btn" id="adminRetry">Retry Loading Dashboard</button></div>
+ <a class="login-back" href="#/" id="adminErrHome">← Back to Store Website</a>
+ <a class="login-back" href="#/admin" id="adminErrLogout" style="margin-top:10px;font-size:13px">Sign out and login again</a>
+ <p class="login-secure">${icon("shield")} If Retry keeps failing, check internet, then try after a minute</p></div></main>`;
+ $("#adminRetry").onclick=()=>startAdminLoad(false);
+ $("#adminErrLogout").onclick=e=>{e.preventDefault();adminLoadError="";fullLogout("Signed out. Login with your mobile / email and password.")};
+}
 function renderAdmin(){
  if(hasStoredSession()&&!forceFullLogin){
   if(!authMeta||fullLoginExpired()){
@@ -1060,14 +1097,9 @@ function renderAdmin(){
    renderPasscode();return;
   }
  }
+ if(LIVE&&session&&!adminLoaded&&adminLoadError&&!adminLoading){renderAdminLoadError();return}
  if(LIVE&&!session&&window.KJ_API.session()&&!adminLoading&&!forceFullLogin){
-  adminLoading=true;$("#app").innerHTML=adminLoadingHTML();
-  (async()=>{try{await window.KJ_API.refreshIfNeeded();const prof=await window.KJ_API.myProfile();
-   if(!prof)throw new Error("This login has no shop profile. Ask the owner to add your role.");
-   session={name:prof.full_name,role:prof.role};await loadAdminData()}
-   catch(e){await window.KJ_API.signOut();notice=e.message;noticeKind="error"}
-   adminLoading=false;renderAdmin()})();
-  return;
+  startAdminLoad(true);return;
  }
  if(!session){
   $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="loginForm">${loginHead("Welcome back","Login to manage billing, stock, khata, girvi and your public store portfolio.")}
@@ -1087,7 +1119,7 @@ function renderAdmin(){
      const prof=await window.KJ_API.myProfile();
      if(!prof){await window.KJ_API.signOut();throw new Error("This login has no shop profile. Ask the owner to add your role.")}
      session={name:prof.full_name,role:prof.role};markFullAuth();notice="";$("#app").innerHTML=adminLoadingHTML();await loadAdminData();audit("login","admin",session.role);renderAdmin()}
-    catch(err){notice=err.message||"Login failed.";noticeKind="error";renderAdmin()}return}
+    catch(err){if(session&&!adminLoaded)adminLoadError=err.message||"Shop data could not be loaded.";else{notice=err.message||"Login failed.";noticeKind="error"}renderAdmin()}return}
    const demoUser=["owner","staff"].includes(f.get("user"))?f.get("user"):(loginEmailFor(f.get("user"))?"owner":null);
    if(f.get("pass")!=="demo123"||!demoUser){notice="Wrong user ID or password.";renderAdmin();return}
    session={name:demoUser==="owner"?SHOP.owner:"Shop Staff",role:demoUser};sessionStorage.setItem("kj_session",JSON.stringify(session));markFullAuth();notice="";audit("login","admin",session.role);renderAdmin()};
@@ -1108,7 +1140,11 @@ function renderAdmin(){
  const doLogout=()=>{if(passRec&&authMeta)lockNow();else fullLogout()};
  $("#logout").onclick=doLogout;const lm=$("#logoutM");if(lm)lm.onclick=doLogout;
  bindPasscodeForm("passcodeSetForm");
- if(LIVE&&!adminLoaded){$("#adminView").innerHTML=`<div role="status" aria-label="Loading dashboard" aria-busy="true">${adminSkeletonContent()}</div>`;return}
+ if(LIVE&&!adminLoaded){
+  if(adminLoadError&&!adminLoading){renderAdminLoadError();return}
+  $("#adminView").innerHTML=`<div role="status" aria-label="Loading dashboard" aria-busy="true">${adminSkeletonContent()}</div>`;
+  if(!adminLoading)startAdminLoad(false);
+  return}
  views[adminTab]();enhanceTables($("#adminView"));
 }
 function head(title,sub,eyebrow,action){return `<div class="page-head"><div><p class="eyebrow">${esc(eyebrow||SHOP.shortName+" · Admin")}</p><h1>${title}</h1><p>${sub}</p></div>${action||""}</div>`}
