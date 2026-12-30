@@ -28,7 +28,7 @@ window.KJ_CONFIG = {
     ownerEmail: "kanhaiya.jwellers.kj@gmail.com",
     users: [],
     passcodeIdleMinutes: 30,
-    fullLoginHours: 12
+    fullLoginHours: 8
   },
   backup: {
     googleDriveEnabled: false, // connect client's Google Drive during handover

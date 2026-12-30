@@ -84,7 +84,8 @@ let recoveryTokens=null, recoveryError="";
 // wipe the passcode + stored session and force a full login.
 const AUTH_CFG=CFG.login||{};
 const PASS_IDLE_MS=(AUTH_CFG.passcodeIdleMinutes||30)*60000;
-const FULL_LOGIN_MS=(AUTH_CFG.fullLoginHours||12)*3600000;
+const FULL_LOGIN_HOURS=AUTH_CFG.fullLoginHours||8;
+const FULL_LOGIN_MS=FULL_LOGIN_HOURS*3600000;
 const lsGet=k=>{try{return JSON.parse(localStorage.getItem(k)||"null")}catch(e){return null}};
 const lsSet=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 let authMeta=lsGet("kj_auth_meta");   // {userKey,name,role,fullAuthAt,lastActiveAt,locked}
@@ -167,7 +168,7 @@ function lockNow(){
 // login after the full-login window. Activity resets lastActiveAt above.
 const _idleTimer=setInterval(()=>{
  if(!session||!authMeta||!location.hash.startsWith("#/admin"))return;
- if(fullLoginExpired()){expireStoredSession("12 hours complete — please login again with your mobile / email and password.");renderAdmin()}
+ if(fullLoginExpired()){expireStoredSession(`${FULL_LOGIN_HOURS} hours complete — please login again with your mobile / email and password.`);renderAdmin()}
  else if(passRec&&idleTooLong())lockNow();
 },60000);
 if(_idleTimer&&_idleTimer.unref)_idleTimer.unref();
@@ -1012,7 +1013,7 @@ const TABS=[["dashboard","Dashboard"],["billing","Billing"],["stock","Stock & Ta
 function renderAdmin(){
  if(hasStoredSession()&&!forceFullLogin){
   if(!authMeta||fullLoginExpired()){
-   expireStoredSession(fullLoginExpired()?"12 hours complete — please login again with your mobile / email and password.":"For safety, please login with your mobile / email and password.");
+   expireStoredSession(fullLoginExpired()?`${FULL_LOGIN_HOURS} hours complete — please login again with your mobile / email and password.`:"For safety, please login with your mobile / email and password.");
   }else if(quickUnlockAvailable()&&(authMeta.locked||idleTooLong())){
    if(session){session=null;adminLoaded=false;authMeta.locked=true;lsSet("kj_auth_meta",authMeta)}
    renderPasscode();return;
