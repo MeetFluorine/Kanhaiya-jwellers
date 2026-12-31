@@ -275,28 +275,24 @@ async function loadAdminData(){
  // RLS, a view error) must never hold the whole dashboard on the skeleton.
  // Failed sections open empty and are named in a notice; only a total
  // failure (or auth rejection on the core tables) blocks login.
- const _specs=[["customers"],["stock"],["invoices"],["payments"],["girvi"],["schemes"],["karigar"],["orders"],["khata"],["totals"],["audit"],["settings"]];
+ const _specs=[["customers"],["stock"],["invoices"],["payments"],["girvi"],["schemes"],["khata"],["totals"],["settings"]];
  const _results=await Promise.allSettled([
   api.list("customers",{select:"id,name,phone,address,public_token,deleted_at",order:"created_at.desc",limit:L}),
-  api.list("stock_items",{select:"id,sku,name,category,purity,huid,hsn,weight_grams,qty,rate,gst_percent,photo_thumb_url,deleted_at",order:"created_at.desc",limit:L})
-   .then(async rows=>{try{const extra=await api.list("stock_items",{select:"id,public_visible",order:"created_at.desc",limit:L});
-     const m={};(extra||[]).forEach(x=>m[x.id]=x.public_visible);rows.forEach(r=>r.public_visible=m[r.id])}catch(e){}return rows}),
+  api.list("stock_items",{select:"id,sku,name,category,purity,huid,hsn,weight_grams,qty,rate,gst_percent,photo_thumb_url,public_visible,deleted_at",order:"created_at.desc",limit:L})
+   .catch(()=>api.list("stock_items",{select:"id,sku,name,category,purity,huid,hsn,weight_grams,qty,rate,gst_percent,photo_thumb_url,deleted_at",order:"created_at.desc",limit:L})),
   api.list("invoices",{select:"id,invoice_no,customer_id,customer_name,customer_phone,customer_address,taxable_amount,cgst_amount,sgst_amount,round_off,grand_total,amount_paid,payment_mode,status,created_at,deleted_at",order:"created_at.desc",limit:L}),
   api.list("payments",{select:"id,customer_id,invoice_id,amount,mode,note,created_at,deleted_at",order:"created_at.desc",limit:L}),
   api.list("girvi",{select:"id,customer_id,customer_name,item_description,weight_grams,loan_amount,interest_percent_monthly,due_date,status,deleted_at",order:"created_at.desc",limit:L}),
   api.list("gold_schemes",{select:"id,customer_id,customer_name,monthly_amount,months_total,months_paid,next_due_date,status,deleted_at",order:"created_at.desc",limit:L}),
-  api.list("karigar_jobs",{select:"id,karigar_name,work_description,weight_given_grams,weight_received_grams,making_amount,due_date,status,deleted_at",order:"created_at.desc",limit:L}),
-  api.list("orders_repairs",{select:"id,customer_id,customer_name,phone,item_description,advance_amount,estimated_amount,due_date,status,deleted_at",order:"created_at.desc",limit:L}),
   api.list("customer_khata_summary",{select:"customer_id,total_purchases,total_paid",limit:L}),
   api.list("shop_totals",{select:"invoice_count,total_sales,gst_collected",limit:1}),
-  api.list("audit_log",{select:"id,action,entity,entity_id,detail,created_at",order:"created_at.desc",limit:30}),
   api.list("shop_settings",{select:"shop_name,owner_name,address,gstin,whatsapp,mobile2,rate_24k,rate_22k,rate_18k,rate_silver,rate_updated_at",id:"eq.1",limit:1}).catch(()=>api.list("shop_settings",{select:"rate_24k,rate_22k,rate_18k,rate_silver,rate_updated_at",id:"eq.1",limit:1}))
  ]);
  const _get=i=>_results[i].status==="fulfilled"?(_results[i].value||[]):[];
  adminLoadWarnings=_specs.filter((x,i)=>_results[i].status==="rejected").map(x=>x[0]);
  const _authFail=[0,2].every(i=>_results[i].status==="rejected"&&[401,403].includes(_results[i].reason&&_results[i].reason.status));
  if(adminLoadWarnings.length===_specs.length||_authFail)throw (_results[0].reason||new Error("Shop data could not be loaded."));
- const [customers,stock,invoices,payments,girvi,schemes,karigar,orders,khata,totals,auditRows,settings]=_specs.map((x,i)=>_get(i));
+ const [customers,stock,invoices,payments,girvi,schemes,khata,totals,settings]=_specs.map((x,i)=>_get(i));
  // Items for the latest 10 bills only (50-row cap); older bills lazy-load
  // their items on Preview/Download/Delete (ensureInvoiceItems).
  const invIds=invoices.slice(0,10).map(i=>i.id);
@@ -312,14 +308,11 @@ async function loadAdminData(){
  db.payments=payments.filter(x=>!x.deleted_at).map(x=>({id:x.id,customerId:x.customer_id,invoiceNo:invNo[x.invoice_id]||"Khata payment",amount:num(x.amount),mode:x.mode||"",date:istKey(x.created_at),note:x.note||""})).reverse();
  db.girvi=girvi.map(g=>({id:g.id,customerId:g.customer_id,customerName:g.customer_name,item:g.item_description,weight:num(g.weight_grams),loan:num(g.loan_amount),interest:num(g.interest_percent_monthly),due:g.due_date||"",status:g.status,deleted:!!g.deleted_at}));
  db.schemes=schemes.map(x=>({id:x.id,customerId:x.customer_id,customerName:x.customer_name,monthly:num(x.monthly_amount),totalMonths:x.months_total,paidMonths:x.months_paid,nextDue:x.next_due_date||"",status:x.status,deleted:!!x.deleted_at}));
- db.karigar=karigar.map(x=>({id:x.id,name:x.karigar_name,work:x.work_description,weightGiven:num(x.weight_given_grams),weightReceived:num(x.weight_received_grams),amount:num(x.making_amount),due:x.due_date||"",status:x.status,deleted:!!x.deleted_at}));
- db.orders=orders.map(x=>({id:x.id,customerId:x.customer_id,customerName:x.customer_name,phone:x.phone||"",item:x.item_description,advance:num(x.advance_amount),estimate:num(x.estimated_amount),due:x.due_date||"",status:x.status,deleted:!!x.deleted_at}));
  db.khata={};khata.forEach(k=>db.khata[k.customer_id]={totalPurchases:num(k.total_purchases),totalPaid:num(k.total_paid)});
  db.totals=totals&&totals[0]?{count:num(totals[0].invoice_count),sales:num(totals[0].total_sales),gst:num(totals[0].gst_collected)}:null;
  // Optional new tables load in the BACKGROUND (see loadOptionalTables
  // below): estimates/vouchers/cashbook must never delay the dashboard,
  // whatever their grants/RLS state.
- db.audit=auditRows.map(a=>({at:a.created_at,by:"",action:a.action,entity:a.entity,id:a.entity_id||"",detail:(a.detail&&a.detail.note)||""}));
  const st=settings&&settings[0];
  if(st&&st.shop_name){SHOP.name=st.shop_name;if(st.owner_name)SHOP.owner=st.owner_name;if(st.address)SHOP.address=st.address;
   if(st.gstin)SHOP.gstin=st.gstin;if(st.whatsapp)SHOP.whatsapp=String(st.whatsapp);if(st.mobile2)SHOP.mobile2=String(st.mobile2)}
@@ -333,14 +326,20 @@ async function loadAdminData(){
 }
 async function loadOptionalTables(api,L){
  try{
-  const [vR,cbR,esR]=await Promise.allSettled([
+  const [vR,cbR,esR,kR,oR,aR]=await Promise.allSettled([
    api.list("old_gold_vouchers",{select:"id,voucher_no,customer_id,customer_name,weight_grams,rate,amount,balance,status,created_at",order:"created_at.desc",limit:L}),
-   api.list("cash_book",{select:"id,entry_date,kind,amount,mode,note,created_at",order:"created_at.desc",limit:L}),
-   api.list("estimates",{select:"id,estimate_no,customer_name,phone,total,payload,status,created_at",order:"created_at.desc",limit:L})]);
+   api.list("cash_book",{select:"id,entry_date,kind,amount,mode,note,created_at,deleted_at",order:"created_at.desc",limit:L}),
+   api.list("estimates",{select:"id,estimate_no,customer_name,phone,total,status,created_at",order:"created_at.desc",limit:L}),
+   api.list("karigar_jobs",{select:"id,karigar_name,work_description,weight_given_grams,weight_received_grams,making_amount,due_date,status,deleted_at",order:"created_at.desc",limit:L}),
+   api.list("orders_repairs",{select:"id,customer_id,customer_name,phone,item_description,advance_amount,estimated_amount,due_date,status,deleted_at",order:"created_at.desc",limit:L}),
+   api.list("audit_log",{select:"id,action,entity,entity_id,detail,created_at",order:"created_at.desc",limit:30})]);
   if(vR.status==="fulfilled")db.vouchers=vR.value.map(x=>({id:x.id,no:x.voucher_no,customerId:x.customer_id,customerName:x.customer_name,weight:num(x.weight_grams),rate:num(x.rate),amount:num(x.amount),balance:num(x.balance),status:x.status,date:istKey(x.created_at)}));else db.vouchers=db.vouchers||[];
-  if(cbR.status==="fulfilled")db.cashbook=cbR.value.map(x=>({id:x.id,date:x.entry_date||istKey(x.created_at),kind:x.kind,amount:num(x.amount),mode:x.mode||"cash",note:x.note||""}));else db.cashbook=db.cashbook||[];
-  if(esR.status==="fulfilled")db.estimates=esR.value.map(x=>({id:x.id,no:x.estimate_no,customerName:x.customer_name,phone:x.phone,total:num(x.total),payload:x.payload,status:x.status,date:istKey(x.created_at)}));else db.estimates=db.estimates||[];
-  if(adminLoaded&&adminTab==="cashbook"&&location.hash.startsWith("#/admin"))renderAdmin();
+  if(cbR.status==="fulfilled")db.cashbook=cbR.value.filter(x=>!x.deleted_at).map(x=>({id:x.id,date:x.entry_date||istKey(x.created_at),kind:x.kind,amount:num(x.amount),mode:x.mode||"cash",note:x.note||""}));else db.cashbook=db.cashbook||[];
+  if(esR.status==="fulfilled")db.estimates=esR.value.map(x=>({id:x.id,no:x.estimate_no,customerName:x.customer_name,phone:x.phone,total:num(x.total),payload:null,status:x.status,date:istKey(x.created_at)}));else db.estimates=db.estimates||[];
+  if(kR.status==="fulfilled")db.karigar=kR.value.map(x=>({id:x.id,name:x.karigar_name,work:x.work_description,weightGiven:num(x.weight_given_grams),weightReceived:num(x.weight_received_grams),amount:num(x.making_amount),due:x.due_date||"",status:x.status,deleted:!!x.deleted_at}));
+  if(oR.status==="fulfilled")db.orders=oR.value.map(x=>({id:x.id,customerId:x.customer_id,customerName:x.customer_name,phone:x.phone||"",item:x.item_description,advance:num(x.advance_amount),estimate:num(x.estimated_amount),due:x.due_date||"",status:x.status,deleted:!!x.deleted_at}));
+  if(aR.status==="fulfilled")db.audit=aR.value.map(a=>({at:a.created_at,by:"",action:a.action,entity:a.entity,id:a.entity_id||"",detail:(a.detail&&a.detail.note)||""}));
+  if(adminLoaded&&["cashbook","karigar","orders","dashboard","alerts"].includes(adminTab)&&location.hash.startsWith("#/admin"))renderAdmin();
  }catch(e){/* optional only — dashboard stays open */}
 }
 async function refreshAdmin(msg){try{await loadAdminData()}catch(e){notice="Error: Could not load latest data ("+e.message+")."}if(msg)notice=msg;renderAdmin()}
@@ -2022,6 +2021,56 @@ function barcodeSvg(text){const P={"0":"nnnwwnwnn","1":"wnnwnnnnw","2":"nnwwnnnn
  const code="*"+String(text||"").toUpperCase().replace(/[^0-9A-Z\-. ]/g,"-")+"*";let bars="",x=0;
  for(const ch of code){const pat=P[ch]||P["-"];for(let i=0;i<9;i++){const w=pat[i]==="w"?3:1;if(i%2===0)bars+=`<rect x="${x}" y="0" width="${w}" height="42"/>`;x+=w}x+=1}
  return `<svg viewBox="0 0 ${x} 42" width="180" height="42" style="background:#fff" aria-label="Barcode ${esc(text)}">${bars}</svg>`}
+
+function viewCashbook(){
+ const entries=(db.cashbook||[]).slice(0,LIM.pageSize);
+ const t=today();
+ const sum=(list,kind)=>list.filter(x=>x.kind===kind).reduce((a,x)=>a+fin(x.amount),0);
+ const todayIn=sum(entries.filter(x=>x.date===t),"in"), todayOut=sum(entries.filter(x=>x.date===t),"out");
+ const closing=sum(entries,"in")-sum(entries,"out");
+ const vouchers=(db.vouchers||[]).filter(v=>v.status==="active"&&fin(v.balance)>0);
+ const estimates=(db.estimates||[]).slice(0,LIM.pageSize);
+ const kpi=(label,val,sub)=>`<div class="kpi"><small>${label}</small><div class="v num">${val}</div><p>${sub}</p></div>`;
+ $("#adminView").innerHTML=head("Cash Book","Daily cash in / out, closing balance, old-gold vouchers and saved estimates.","Cash Book")+`
+ <div class="kpis">
+ ${kpi("Cash In Today",inr(todayIn),entries.filter(x=>x.date===t&&x.kind==="in").length+" entr(ies) today")}
+ ${kpi("Cash Out Today",inr(todayOut),entries.filter(x=>x.date===t&&x.kind==="out").length+" entr(ies) today")}
+ ${kpi("Closing Balance",inr(closing),"from latest "+LIM.pageSize+" entries loaded")}
+ ${kpi("Old Gold Vouchers",inr(vouchers.reduce((a,v)=>a+fin(v.balance),0)),vouchers.length+" active voucher(s)")}
+ </div>
+ <form id="cashForm" class="card" style="margin-top:16px" novalidate><h3 style="margin-top:0">Add cash entry</h3><div class="form">
+ <div class="field"><label>Type</label><select name="kind"><option value="in">Cash In</option><option value="out">Cash Out</option></select></div>
+ <div class="field"><label>Amount ₹</label><input name="amount" type="number" min="0" step="0.01" required></div>
+ <div class="field"><label>Mode</label><select name="mode"><option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option><option value="bank">Bank</option></select></div>
+ <div class="field"><label>Date</label><input name="entry_date" type="date" value="${t}"></div>
+ <div class="field"><label>Note</label><input name="note" type="text" placeholder="e.g. Shop expense, advance received"></div>
+ </div><div class="toolbar"><button class="btn gold">Add Entry</button></div></form>
+ <h3>Entries</h3>
+ <div class="table-wrap"><table><tr><th>Date</th><th>Type</th><th>Amount</th><th>Mode</th><th>Note</th><th>Action</th></tr>
+ ${entries.map(x=>`<tr><td>${esc(fmtDateIST(x.date))}</td><td>${x.kind==="in"?'<span class="badge ok">Cash In</span>':'<span class="badge warn">Cash Out</span>'}</td><td class="num">${inr(x.amount)}</td><td>${esc(statusLabel(x.mode||"cash"))}</td><td>${esc(x.note||"-")}</td>
+ <td><button class="btn small danger" data-cash-del="${x.id}">Delete</button></td></tr>`).join("")||'<tr><td colspan="6">No cash entries yet. Add the first one above.</td></tr>'}</table></div>
+ <h3>Old gold vouchers (active)</h3>
+ <div class="table-wrap"><table><tr><th>Voucher</th><th>Date</th><th>Customer</th><th>Weight</th><th>Balance</th></tr>
+ ${vouchers.map(v=>`<tr><td>${esc(v.no||"-")}</td><td>${esc(v.date?fmtDateIST(v.date):"-")}</td><td>${esc(v.customerName||"-")}</td><td>${fin(v.weight)?fin(v.weight)+" g":"-"}</td><td class="num">${inr(v.balance)}</td></tr>`).join("")||'<tr><td colspan="5">No active old-gold vouchers.</td></tr>'}</table></div>
+ <h3>Saved estimates</h3>
+ <div class="table-wrap"><table><tr><th>Estimate</th><th>Date</th><th>Customer</th><th>Mobile</th><th>Total</th><th>Status</th></tr>
+ ${estimates.map(x=>`<tr><td>${esc(x.no||"-")}</td><td>${esc(x.date?fmtDateIST(x.date):"-")}</td><td>${esc(x.customerName||"-")}</td><td>${esc(x.phone||"-")}</td><td class="num">${inr(x.total)}</td><td>${esc(statusLabel(x.status||"open"))}</td></tr>`).join("")||'<tr><td colspan="6">No saved estimates yet.</td></tr>'}</table></div>`;
+ $("#cashForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+  const amount=Number(f.amount)||0;
+  if(!(amount>0)){notice="Error: Enter a cash amount greater than zero.";renderAdmin();return}
+  if(amount>10000000){notice="Error: Amount looks wrong. Please check.";renderAdmin();return}
+  const row={entry_date:f.entry_date||t,kind:f.kind==="out"?"out":"in",amount,mode:f.mode||"cash",note:String(f.note||"").trim()||null};
+  if(LIVE){try{await window.KJ_API.insert("cash_book",row);audit("create","cashbook","");await refreshAdmin("Cash entry added.")}
+   catch(err){notice="Error: "+err.message+" (if this says permission denied, run database/05_perf_policies.sql in Supabase)";renderAdmin()}return}
+  db.cashbook.unshift({id:uid("cash"),date:row.entry_date,kind:row.kind,amount:row.amount,mode:row.mode,note:row.note||""});
+  audit("create","cashbook","");notice="Cash entry added.";save();renderAdmin()};
+ $$("[data-cash-del]").forEach(b=>b.onclick=async()=>{
+  if(!await confirmDialog("Delete this cash entry?","It will be removed from the cash book totals.","Delete"))return;
+  if(LIVE){try{await window.KJ_API.softDelete("cash_book",b.dataset.cashDel);audit("soft-delete","cashbook",b.dataset.cashDel);await refreshAdmin("Cash entry deleted.")}
+   catch(err){notice="Error: "+err.message;renderAdmin()}return}
+  db.cashbook=db.cashbook.filter(x=>String(x.id)!==String(b.dataset.cashDel));notice="Cash entry deleted.";save();renderAdmin()});
+}
+
 function viewReports(){
  const allInv=db.invoices.filter(i=>!i.deleted);
  let from="",to="";
