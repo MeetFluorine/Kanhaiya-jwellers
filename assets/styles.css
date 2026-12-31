@@ -496,6 +496,14 @@ html.js-reveal [data-reveal].revealed{opacity:1;transform:none;transition:opacit
 .bill-step{flex:0 0 30px;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#E3C15B,#C9A33B);color:#241A02;font-weight:800;font-size:14px}
 .bill-form{grid-template-columns:1fr 1fr}
 .bill-form .span2{grid-column:1/-1}
+.cust-search-wrap{position:relative}
+.cust-results{position:absolute;left:0;right:0;top:100%;z-index:60;margin-top:-8px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 34px rgba(13,27,51,.16);overflow:hidden;max-height:300px;overflow-y:auto}
+.cust-result{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:#fff;border:0;border-bottom:1px solid var(--line);padding:11px 14px;cursor:pointer;font-size:15px;color:var(--navy)}
+.cust-result:last-child{border-bottom:0}
+.cust-result:hover,.cust-result.active{background:var(--gold-soft)}
+.cust-result b{font-weight:800}
+.cust-result span{margin-left:auto;color:var(--muted);font-size:13.5px;white-space:nowrap}
+.cust-result-none{padding:12px 14px;color:var(--muted);font-size:14px}
 .bill-item{border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px;background:#fffdf7}
 .bill-item-head{display:flex;align-items:center;gap:12px;margin-bottom:12px}
 .bill-item-head strong{font-size:15px}

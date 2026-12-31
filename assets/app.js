@@ -96,6 +96,27 @@ document.addEventListener("paste",e=>{
  try{el.setRangeText(devDigits(text),el.selectionStart,el.selectionEnd,"end")}catch(_){el.value=devDigits(text)}
  el.dispatchEvent(new Event("input",{bubbles:true}));
 },true);
+// Number fields often start at 0/1 (qty, making %, wastage %): select the
+// whole value on focus so typing replaces it instead of appending (05).
+// Also strip a leading zero if one still gets typed (0.5 stays valid).
+const isAmountField=el=>!!el&&el.tagName==="INPUT"&&!el.readOnly&&!el.disabled&&
+ (el.type==="number"||["numeric","decimal"].includes(el.getAttribute("inputmode")||""));
+document.addEventListener("focusin",e=>{
+ const el=e.target;if(!isAmountField(el)||!el.value)return;
+ el.dataset.kjSelAll="1";
+ setTimeout(()=>{if(document.activeElement===el)try{el.select()}catch(_){}},0);
+});
+document.addEventListener("mouseup",e=>{
+ const el=e.target;
+ if(isAmountField(el)&&el.dataset.kjSelAll){delete el.dataset.kjSelAll;e.preventDefault()}
+});
+document.addEventListener("input",e=>{
+ const el=e.target;if(!isAmountField(el))return;
+ if(/^-?0\d/.test(el.value)){
+  const cleaned=el.value.replace(/^(-?)0+(?=\d)/,"$1");
+  if(cleaned!==el.value)el.value=cleaned;
+ }
+},true);
 function confirmDialog(title,msg,btn){return new Promise(resolve=>{document.querySelector(".kj-confirm-overlay")?.remove();
  const ov=document.createElement("div");ov.className="kj-confirm-overlay no-print";
  ov.innerHTML=`<div class="kj-confirm-card" role="alertdialog" aria-modal="true"><h3>${esc(title)}</h3><p class="muted">${esc(msg)}</p><div class="kj-confirm-btns"><button type="button" class="btn" data-c-no>Cancel</button><button type="button" class="btn gold" data-c-yes>${esc(btn||"Confirm")}</button></div></div>`;
@@ -1802,7 +1823,7 @@ async function pushInvoice(payload){
 // makingMode tracks how the line was entered: "pct" lines recompute making
 // whenever product value changes (weight/rate/qty/category/purity/stock);
 // "flat" lines keep the entered Rs amount and never silently rescale.
-const newBillRow=()=>({stockId:"",stockPrice:0,category:"gold",description:"",hsn:"7113",qty:1,rate:round2(db.rates.k22||0),gst:3,weight:"",purity:"22K",making:0,makingPct:0,makingMode:"pct",wastagePct:0,hallmark:0,huid:"",committed:false,editing:false});
+const newBillRow=()=>({stockId:"",stockPrice:0,category:"gold",description:"",hsn:"7113",qty:"",rate:round2(db.rates.k22||0),gst:3,weight:"",purity:"22K",making:"",makingPct:"",makingMode:"pct",wastagePct:"",hallmark:"",huid:"",committed:false,editing:false});
 let billRows=[newBillRow()];
 let pendingWhatsApp=null;
 let savingBill=false,savingEstimate=false;
@@ -1828,14 +1849,15 @@ function viewBilling(){
  fillLiveRates();
  if(!(db.rates.k22>0))loadAutoRates().then(()=>{if(applyEffectiveRates()&&fillLiveRates()&&$("#billRows"))drawRows()});
  const isMetal=r=>r.category==="gold"||r.category==="silver";
- const productValue=r=>r.stockPrice>0?(Number(r.qty)||0)*r.stockPrice:isMetal(r)?(Number(r.qty)||0)*(Number(r.weight)||0)*(Number(r.rate)||0):(Number(r.qty)||0)*(Number(r.rate)||0);
+ const qtyOf=r=>r.qty===""||r.qty==null?1:Number(r.qty)||0; // empty qty box counts as 1
+ const productValue=r=>r.stockPrice>0?qtyOf(r)*r.stockPrice:isMetal(r)?qtyOf(r)*(Number(r.weight)||0)*(Number(r.rate)||0):qtyOf(r)*(Number(r.rate)||0);
  const wastageAmt=r=>round2(productValue(r)*(Number(r.wastagePct)||0)/100);
  const itemAmount=r=>productValue(r)+(Number(r.making)||0)+wastageAmt(r)+(Number(r.hallmark)||0);
  const rowStarted=r=>!!(String(r.description||"").trim()||r.stockId||Number(r.weight)>0||Number(r.making)>0||(!isMetal(r)&&Number(r.rate)>0&&String(r.description||"").trim()));
  const activeRows=()=>billRows.filter(r=>r.committed||rowStarted(r));
  const recomputeMaking=r=>{if(r.makingMode!=="flat")r.making=round2(productValue(r)*(Number(r.makingPct)||0)/100)};
  const rowValid=r=>String(r.description||"").trim()&&/^\d{4,8}$/.test(String(r.hsn))
-  &&Number.isInteger(Number(r.qty))&&Number(r.qty)>=1&&Number(r.qty)<=CAPS.qtyMax
+  &&Number.isInteger(qtyOf(r))&&qtyOf(r)>=1&&qtyOf(r)<=CAPS.qtyMax
   &&(Number(r.rate)>0||r.stockPrice>0)
   &&(!isMetal(r)||(Number(r.weight)>0&&Number(r.weight)<=CAPS.weightMax&&decPlaces(r.weight)<=3))
   &&(Number(r.making)||0)>=0&&(Number(r.makingPct)||0)>=0&&(Number(r.makingPct)||0)<=CAPS.makingPctMax
@@ -1844,12 +1866,12 @@ function viewBilling(){
   &&GST_SLABS.includes(Number(r.gst))
   &&(!r.huid||/^[A-Z0-9]{6}$/i.test(String(r.huid).trim()));
  const catLabel=r=>({gold:"Gold Jewellery",silver:"Silver",bartan:"Bartan",other:"Other"})[r.category]||r.category;
- const lineMeta=r=>isMetal(r)?`${esc(r.qty||0)} × ${esc(r.weight||0)}g · ${esc(r.purity||"")} · ${catLabel(r)}${Number(r.making)?` · making ${inr(r.making)}`:""}`:`${r.qty||0} × ${inr(r.rate)} · ${catLabel(r)}${Number(r.making)?` · making ${inr(r.making)}`:""}`;
+ const lineMeta=r=>isMetal(r)?`${esc(qtyOf(r))} × ${esc(r.weight||0)}g · ${esc(r.purity||"")} · ${catLabel(r)}${Number(r.making)?` · making ${inr(r.making)}`:""}`:`${qtyOf(r)} × ${inr(r.rate)} · ${catLabel(r)}${Number(r.making)?` · making ${inr(r.making)}`:""}`;
  $("#adminView").innerHTML=head("New Jewellery Bill","Customer, product and payment in one clean flow — GST calculates automatically at today's live rate.","New Bill")+`
  <form id="billForm" novalidate><div class="billing-grid"><div class="bill-main">
  <section class="card bill-section"><div class="bill-sec-head"><span class="bill-step">1</span><div><h3>Customer details</h3><p>Select an existing customer, or enter name and mobile.</p></div></div>
  <div class="form bill-form">
- <div class="field span2"><label>Search Customer</label><input id="billCustSearch" type="search" placeholder="Search by name or mobile"></div>
+ <div class="field span2 cust-search-wrap"><label>Search Customer</label><input id="billCustSearch" type="search" placeholder="Search by name or mobile" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="billCustResults"><div id="billCustResults" class="cust-results" role="listbox" hidden></div></div>
  <div class="field span2"><label>Existing Customer</label><select id="billCustomer"><option value="">New / walk-in customer</option>${cust.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} — ${esc(c.phone||"")}</option>`).join("")}</select></div>
  <div class="field"><label>Customer Name *</label><input id="billName" placeholder="Customer name" autocomplete="name"></div>
  <div class="field"><label>Mobile Number *</label><input id="billPhone" inputmode="tel" maxlength="13" placeholder="10-digit mobile" autocomplete="tel"></div>
@@ -1866,12 +1888,12 @@ function viewBilling(){
  <div class="field" style="margin-bottom:10px"><label>Old Gold Voucher (credit)</label><select id="billVoucher"><option value="">Select customer first — vouchers are customer-wise</option></select></div>
  <details class="bill-expand" id="oldGoldBox"><summary>Old gold exchange <span>Optional</span><b id="oldGoldVal"></b></summary>
  <div class="form bill-form" style="margin-top:12px">
- <div class="field"><label>Old Gold Weight (g)</label><input id="oldWeight" type="number" min="0" step="0.001" value="0"></div>
+ <div class="field"><label>Old Gold Weight (g)</label><input id="oldWeight" type="number" min="0" step="0.001" placeholder="0"></div>
  <div class="field"><label>Exchange Rate (₹/g)</label><input id="oldRate" type="number" min="0" step="0.01" value="${round2(db.rates.k22||0)}"></div></div>
  <p class="muted small" style="margin:0">Exchange appears as a separate line on the bill.</p></details>
  <details class="bill-expand" id="discountBox"><summary>Discount <span>Optional</span><b id="discountVal"></b></summary>
  <div class="form bill-form" style="margin-top:12px">
- <div class="field"><label>Discount Amount (₹)</label><input id="billDiscount" type="number" min="0" step="0.01" value="0"></div>
+ <div class="field"><label>Discount Amount (₹)</label><input id="billDiscount" type="number" min="0" step="0.01" placeholder="0"></div>
  <div class="field"><label>Reason (required for 100% discount, owner only)</label><input id="discountReason" placeholder="e.g. Family / scheme settlement"></div></div>
  <p class="muted small" style="margin:0">GST recalculates automatically after discount.</p></details>
  <div class="bill-gst-note"><span>GST calculation</span><b>Automatic</b></div>
@@ -1881,13 +1903,13 @@ function viewBilling(){
  <div class="pay-modes" role="radiogroup" aria-label="Payment mode">
  ${[["cash","Cash"],["upi","UPI"],["card","Card"]].map(m=>`<button type="button" class="pay-mode${m[0]==="cash"?" active":""}" data-paymode="${m[0]}" aria-pressed="${m[0]==="cash"?"true":"false"}">${m[1]}</button>`).join("")}
  </div>
- <div class="field" style="margin:14px 0 0"><label>Paid Amount (₹)</label><input id="billPaidInput" type="number" min="0" step="0.01" value="0"></div>
+ <div class="field" style="margin:14px 0 0"><label>Paid Amount (₹)</label><input id="billPaidInput" type="number" min="0" step="0.01" placeholder="0"></div>
  <div class="khata-row"><span>Remaining Khata balance</span><b id="khataBalance">₹0</b></div>
  <details class="bill-expand"><summary>Split payment <span>Optional</span></summary>
  <div class="form bill-form split-form" style="margin-top:12px">
- <div class="field"><label>Cash ₹</label><input id="payCash" type="number" min="0" step="0.01" value="0"></div>
- <div class="field"><label>UPI ₹</label><input id="payUpi" type="number" min="0" step="0.01" value="0"></div>
- <div class="field"><label>Card ₹</label><input id="payCard" type="number" min="0" step="0.01" value="0"></div></div>
+ <div class="field"><label>Cash ₹</label><input id="payCash" type="number" min="0" step="0.01" placeholder="0"></div>
+ <div class="field"><label>UPI ₹</label><input id="payUpi" type="number" min="0" step="0.01" placeholder="0"></div>
+ <div class="field"><label>Card ₹</label><input id="payCard" type="number" min="0" step="0.01" placeholder="0"></div></div>
  <p class="muted small" style="margin:0">Paid amount updates automatically from the split.</p></details>
  <input type="hidden" id="billPaid" value="0"><input type="hidden" id="billMode" value="credit">
  <div class="check-box bill-check" id="mistakeCheck"></div>
@@ -1933,15 +1955,15 @@ function viewBilling(){
   <div class="field"><label>Product Category</label><select data-r="${idx}" data-k="category">
    ${[["gold","Gold Jewellery"],["silver","Silver"],["bartan","Bartan"],["other","Other"]].map(c=>`<option value="${c[0]}" ${r.category===c[0]?"selected":""}>${c[1]}</option>`).join("")}</select></div>
   <div class="field span2"><label>Product Name *</label><input data-r="${idx}" data-k="description" value="${esc(r.description)}" placeholder="e.g. Gold necklace"></div>
-  <div class="field"><label>Quantity *</label><input data-r="${idx}" data-k="qty" type="number" step="1" min="1" max="50" value="${esc(r.qty)}"></div>
+  <div class="field"><label>Quantity *</label><input data-r="${idx}" data-k="qty" type="number" step="1" min="1" max="50" value="${esc(r.qty)}" placeholder="1"></div>
   ${isMetal(r)?`<div class="field"><label>Weight (grams) *</label><input data-r="${idx}" data-k="weight" type="number" step="0.001" min="0" value="${esc(r.weight)}" placeholder="0.000"></div>
   <div class="field"><label>Purity</label><select data-r="${idx}" data-k="purity">${purityOptions(r).map(p=>`<option ${r.purity===p?"selected":""}>${p}</option>`).join("")}</select></div>
   <div class="field"><label>${r.category==="gold"?"Gold":"Silver"} Rate / gram (₹) *</label><input data-r="${idx}" data-k="rate" type="number" step="0.01" min="0" value="${esc(r.rate)}"></div>`
   :`<div class="field"><label>Price / piece (₹) *</label><input data-r="${idx}" data-k="rate" type="number" step="0.01" min="0" value="${esc(r.rate)}"></div>`}
-  <div class="field"><label>Making %</label><input data-r="${idx}" data-k="makingPct" type="number" step="0.01" min="0" value="${esc(r.makingPct||0)}"></div>
-  <div class="field"><label>Making Charges (₹)</label><input data-r="${idx}" data-k="making" type="number" step="0.01" min="0" value="${esc(r.making||0)}"></div>
-  <div class="field"><label>Wastage % (VA)</label><input data-r="${idx}" data-k="wastagePct" type="number" step="0.01" min="0" value="${esc(r.wastagePct||0)}"></div>
-  <div class="field"><label>Hallmark Charge (₹)</label><input data-r="${idx}" data-k="hallmark" type="number" step="0.01" min="0" value="${esc(r.hallmark||0)}"></div>
+  <div class="field"><label>Making %</label><input data-r="${idx}" data-k="makingPct" type="number" step="0.01" min="0" value="${esc(r.makingPct||"")}" placeholder="0"></div>
+  <div class="field"><label>Making Charges (₹)</label><input data-r="${idx}" data-k="making" type="number" step="0.01" min="0" value="${esc(r.making||"")}" placeholder="0"></div>
+  <div class="field"><label>Wastage % (VA)</label><input data-r="${idx}" data-k="wastagePct" type="number" step="0.01" min="0" value="${esc(r.wastagePct||"")}" placeholder="0"></div>
+  <div class="field"><label>Hallmark Charge (₹)</label><input data-r="${idx}" data-k="hallmark" type="number" step="0.01" min="0" value="${esc(r.hallmark||"")}" placeholder="0"></div>
   </div>
   <div class="bill-item-foot">
   <label>HSN <input data-r="${idx}" data-k="hsn" value="${esc(r.hsn)}"></label>
@@ -1955,7 +1977,7 @@ function viewBilling(){
     r.stockId=inp.value;
     if(inp.value){const s=db.stock.find(x=>x.id===inp.value);
      const cat=s.category==="gold"?"gold":s.category==="silver"?"silver":s.category==="utensil"?"bartan":"other";
-     Object.assign(r,{category:cat,description:s.name,hsn:s.hsn||"7113",gst:s.gst,weight:s.weight||"",purity:s.purity||(cat==="gold"?"22K":cat==="silver"?"925 Silver":""),rate:rateFor(cat,s.purity)||round2(s.rate),stockPrice:Number(s.rate)||0,makingPct:s.makingPct||0,makingMode:"pct",wastagePct:s.wastagePct||0,hallmark:0,huid:s.huid||""});
+     Object.assign(r,{category:cat,description:s.name,hsn:s.hsn||"7113",gst:s.gst,weight:s.weight||"",purity:s.purity||(cat==="gold"?"22K":cat==="silver"?"925 Silver":""),rate:rateFor(cat,s.purity)||round2(s.rate),stockPrice:Number(s.rate)||0,makingPct:s.makingPct||"",makingMode:"pct",wastagePct:s.wastagePct||"",hallmark:"",huid:s.huid||""});
      recomputeMaking(r); // stock making % must be charged (same as scan path)
     }else r.stockPrice=0;
     drawRows();return;
@@ -1973,12 +1995,12 @@ function viewBilling(){
    if(k==="purity"&&isMetal(r)){r.rate=rateFor(r.category,r.purity);recomputeMaking(r);drawRows();return}
    if(["weight","rate"].includes(k))r.stockPrice=0;
    if(k==="makingPct"){r.makingMode="pct";recomputeMaking(r);
-    const mk=rowsEl.querySelector(`[data-r="${inp.dataset.r}"][data-k="making"]`);if(mk)mk.value=r.making}
+    const mk=rowsEl.querySelector(`[data-r="${inp.dataset.r}"][data-k="making"]`);if(mk)mk.value=r.making||""}
    if(k==="making"){r.makingMode="flat";
     if(productValue(r)>0)r.makingPct=round2((Number(r.making)||0)/productValue(r)*100);
-    const mp=rowsEl.querySelector(`[data-r="${inp.dataset.r}"][data-k="makingPct"]`);if(mp)mp.value=r.makingPct}
+    const mp=rowsEl.querySelector(`[data-r="${inp.dataset.r}"][data-k="makingPct"]`);if(mp)mp.value=r.makingPct||""}
    if(["weight","rate","qty"].includes(k)){recomputeMaking(r);
-    const mk=rowsEl.querySelector(`[data-r="${inp.dataset.r}"][data-k="making"]`);if(mk&&r.makingMode!=="flat")mk.value=r.making}
+    const mk=rowsEl.querySelector(`[data-r="${inp.dataset.r}"][data-k="making"]`);if(mk&&r.makingMode!=="flat")mk.value=r.making||""}
    const amtEl=$("#itemAmount"+inp.dataset.r),brEl=$("#itemBreak"+inp.dataset.r);
    if(amtEl)amtEl.textContent=inr(itemAmount(r));
    if(brEl)brEl.textContent=breakText(r);
@@ -1997,8 +2019,8 @@ function viewBilling(){
  function breakText(r){
   const making=Number(r.making)||0;const extra=`${making?` + making ${inr(making)}`:""}${wastageAmt(r)?` + wastage ${inr(wastageAmt(r))}`:""}${Number(r.hallmark)?` + hallmark ${inr(r.hallmark)}`:""}`;
   if(r.stockPrice>0)return `Stock price ${inr(productValue(r))}${extra}`;
-  if(isMetal(r))return `${r.qty||0} × ${r.weight||0}g × ${inr(r.rate)} = ${inr(productValue(r))}${extra}`;
-  return `${r.qty||0} × ${inr(r.rate)} = ${inr(productValue(r))}${extra}`;
+  if(isMetal(r))return `${qtyOf(r)} × ${r.weight||0}g × ${inr(r.rate)} = ${inr(productValue(r))}${extra}`;
+  return `${qtyOf(r)} × ${inr(r.rate)} = ${inr(productValue(r))}${extra}`;
  }
  // Split vs single payment is explicit state, not "split sum > 0":
  // singlePaid remembers the single-mode amount, so entering a split and
@@ -2010,7 +2032,7 @@ function viewBilling(){
   const {cash,upi,card}=splitParts();
   const split=round2(cash+upi+card);
   let paid;
-  if(splitActive){paid=split;$("#billPaidInput").value=split;
+  if(splitActive){paid=split;$("#billPaidInput").value=split||"";
    $("#billMode").value=(cash&&!upi&&!card)?"cash":(upi&&!cash&&!card)?"upi":(card&&!cash&&!upi)?"card":split>0?"mixed":"credit";
   }else{paid=round2(singlePaid);$("#billMode").value=paid>0?payMode:"credit"}
   $("#billPaid").value=paid;
@@ -2032,7 +2054,7 @@ function viewBilling(){
    // (piece price / weight) so weight x rate reconciles with the amount;
    // weightless stock items show the piece price. Never the raw piece
    // price labelled "per gram".
-   const qty=Number(r.qty)||0,weight=isMetal(r)?Number(r.weight)||0:0;
+   const qty=qtyOf(r),weight=isMetal(r)?Number(r.weight)||0:0;
    const rate=r.stockPrice>0?(weight>0?round2(r.stockPrice/weight):round2(r.stockPrice)):round2(r.rate);
    return {stockId:r.stockId,category:r.category,description:r.description,hsn:r.hsn,qty,
     rate,stockPrice:round2(r.stockPrice||0),gst:Number(r.gst),weight,purity:r.purity||"",
@@ -2091,7 +2113,7 @@ function viewBilling(){
   activeRows().forEach((r,i)=>{
    if(!String(r.description).trim())errors.push(`Item ${i+1}: product name missing.`);
    if(!/^\d{4,8}$/.test(String(r.hsn)))errors.push(`Item ${i+1}: HSN must be 4-8 digits.`);
-   if(!Number.isInteger(Number(r.qty))||Number(r.qty)<1||Number(r.qty)>CAPS.qtyMax)
+   if(!Number.isInteger(qtyOf(r))||qtyOf(r)<1||qtyOf(r)>CAPS.qtyMax)
     errors.push(`Item ${i+1}: quantity must be a whole number between 1 and 50.`);
    if(!(Number(r.rate)>0)&&!(r.stockPrice>0))errors.push(`Item ${i+1}: rate must be more than 0.`);
    if(!(r.stockPrice>0)&&Number(r.rate)>CAPS.rateMax)errors.push(`Item ${i+1}: rate looks wrong (over ₹2,00,000). Check the rate.`);
@@ -2111,7 +2133,7 @@ function viewBilling(){
    if(r.huid&&!/^[A-Z0-9]{6}$/i.test(String(r.huid).trim()))errors.push(`Item ${i+1}: HUID must be 6 letters/digits.`);
    if(r.category==="gold"&&!String(r.huid||"").trim()&&!(session&&session.role==="owner"))
     errors.push(`Item ${i+1}: HUID is blank. Only the owner can override and save without HUID.`);
-   if(r.stockId)stockNeed[r.stockId]=(stockNeed[r.stockId]||0)+(Number(r.qty)||0);
+   if(r.stockId)stockNeed[r.stockId]=(stockNeed[r.stockId]||0)+qtyOf(r);
   });
   // Duplicate stock rows are aggregated before comparing with stock qty.
   Object.keys(stockNeed).forEach(id=>{const st=db.stock.find(x=>x.id===id);
@@ -2129,8 +2151,8 @@ function viewBilling(){
   if(c.exchangeWeight>0&&decPlaces(c.exchangeWeight)>3)errors.push("Old gold weight can have maximum 3 decimal places.");
   if(c.exchangeWeight>CAPS.weightMax)errors.push("Old gold weight looks wrong (limit 1000 g).");
   if(c.exchangeRate>CAPS.rateMax)errors.push("Old gold exchange rate looks wrong (over ₹2,00,000/g).");
-  if((c.exchangeWeight>0)!==(c.exchangeRate>0)&&c.exchangeFull===0)
-   errors.push("Enter both old gold weight and exchange rate, or leave both zero.");
+  if(c.exchangeWeight>0&&!(c.exchangeRate>0))
+   errors.push("Enter the old gold exchange rate, or clear the old gold weight.");
   const selCust=$("#billCustomer").value;
   if(c.voucherId){
    if(!selCust)errors.push("Select the existing customer who owns this voucher before using it.");
@@ -2244,10 +2266,10 @@ function viewBilling(){
  ["#payCash","#payUpi","#payCard"].forEach(sel=>$(sel).oninput=()=>{
   const p=splitParts();
   splitActive=[p.cash,p.upi,p.card].some(v=>v!==0);
-  if(!splitActive)$("#billPaidInput").value=singlePaid; // cleared split: restore single amount
+  if(!splitActive)$("#billPaidInput").value=singlePaid||""; // cleared split: restore single amount
   summary()});
  $("#billPaidInput").oninput=e=>{
-  if(splitActive){splitActive=false;["#payCash","#payUpi","#payCard"].forEach(sel=>$(sel).value=0)}
+  if(splitActive){splitActive=false;["#payCash","#payUpi","#payCard"].forEach(sel=>$(sel).value="")}
   singlePaid=Number(e.target.value)||0;summary()};
  $$("[data-paymode]").forEach(b=>b.onclick=()=>{payMode=b.dataset.paymode;
   $$("[data-paymode]").forEach(x=>{x.classList.toggle("active",x===b);x.setAttribute("aria-pressed",x===b?"true":"false")});summary()});
@@ -2262,8 +2284,55 @@ function viewBilling(){
    matches.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} — ${esc(c.phone||"")}</option>`).join("");
   sel.value=keep;
  };
- $("#billCustSearch").oninput=e=>{const q=e.target.value.toLowerCase();
+ // Autocomplete dropdown under the search box: typing shows matching
+ // customers (name + mobile); click / Enter fills the customer details.
+ const custResultsEl=$("#billCustResults"),custSearchEl=$("#billCustSearch");
+ let custActiveIdx=-1;
+ const hideCustResults=()=>{custResultsEl.hidden=true;custActiveIdx=-1;custSearchEl.setAttribute("aria-expanded","false")};
+ const pickCustomer=c=>{
+  rebuildBillCustomers("");
+  $("#billCustomer").value=c.id;
+  $("#billName").value=c.name;$("#billPhone").value=c.phone||"";$("#billAddress").value=c.address||"";
+  custSearchEl.value=c.name;hideCustResults();
+  refreshVoucherOptions();summary();
+ };
+ const renderCustResults=()=>{
+  const term=custSearchEl.value.trim().toLowerCase();
+  if(!term){hideCustResults();return}
+  const matches=db.customers.filter(c=>!c.deleted&&(c.name+" "+(c.phone||"")).toLowerCase().includes(term)).slice(0,8);
+  custActiveIdx=matches.length?0:-1;
+  custResultsEl.innerHTML=matches.length
+   ?matches.map((c,i)=>`<button type="button" class="cust-result${i===0?" active":""}" role="option" data-cust-id="${esc(c.id)}"><b>${esc(c.name)}</b><span>${esc(c.phone||"")}</span></button>`).join("")
+   :`<div class="cust-result-none">No customer found — enter name and mobile below for a new customer.</div>`;
+  custResultsEl.hidden=false;custSearchEl.setAttribute("aria-expanded","true");
+  custResultsEl.querySelectorAll("[data-cust-id]").forEach(btn=>{
+   btn.onmousedown=ev=>{ev.preventDefault();const c=db.customers.find(x=>String(x.id)===btn.dataset.custId);if(c)pickCustomer(c)};
+  });
+ };
+ custSearchEl.onfocus=()=>{if(custSearchEl.value.trim())renderCustResults()};
+ custSearchEl.onblur=()=>setTimeout(hideCustResults,150);
+ custSearchEl.onkeydown=e=>{
+  const items=[...custResultsEl.querySelectorAll("[data-cust-id]")];
+  if(e.key==="Escape"){hideCustResults();return}
+  if(custResultsEl.hidden||!items.length)return;
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+   e.preventDefault();
+   custActiveIdx=(custActiveIdx+(e.key==="ArrowDown"?1:-1)+items.length)%items.length;
+   items.forEach((el,i)=>el.classList.toggle("active",i===custActiveIdx));
+  }else if(e.key==="Enter"){
+   e.preventDefault();
+   const btn=items[Math.max(0,custActiveIdx)];
+   const c=btn&&db.customers.find(x=>String(x.id)===btn.dataset.custId);
+   if(c)pickCustomer(c);
+  }
+ };
+ custSearchEl.oninput=e=>{const q=e.target.value.toLowerCase();
+  // Typing a different name clears the earlier selection so the bill
+  // never saves against a stale customer.
+  const selCust=db.customers.find(x=>x.id===$("#billCustomer").value);
+  if(selCust&&e.target.value.trim()!==selCust.name){$("#billCustomer").value="";refreshVoucherOptions()}
   rebuildBillCustomers(q);
+  renderCustResults();
   // Server-side search beyond the loaded 50 customers (debounced, capped).
   if(!LIVE)return;clearTimeout(custSearchTimer);
   const term=sanitizeSearchQ(e.target.value);
@@ -2276,11 +2345,12 @@ function viewBilling(){
     (rows||[]).forEach(r=>{if(!db.customers.some(c=>String(c.id)===String(r.id))){db.customers.push(mapCustomerRow(r));added=true}});
     if(added&&$("#billCustomer")){
      rebuildBillCustomers($("#billCustSearch")?$("#billCustSearch").value:"");
+     if(document.activeElement===custSearchEl)renderCustResults();
      refreshVoucherOptions();
     }
    }catch(err){/* local search still works */}
   },350)};
- $("#billCustomer").onchange=e=>{const c=db.customers.find(x=>x.id===e.target.value);if(c){$("#billName").value=c.name;$("#billPhone").value=c.phone||"";$("#billAddress").value=c.address||""}refreshVoucherOptions();summary()};
+ $("#billCustomer").onchange=e=>{const c=db.customers.find(x=>x.id===e.target.value);if(c){$("#billName").value=c.name;$("#billPhone").value=c.phone||"";$("#billAddress").value=c.address||"";custSearchEl.value=c.name;hideCustResults()}refreshVoucherOptions();summary()};
  $("#addRow").onclick=()=>{
   const draft=billRows.find(r=>!r.committed);
   if(draft){
@@ -2308,7 +2378,7 @@ function viewBilling(){
   if(!s){toast("No stock found for this barcode / SKU");return}
   let r=billRows.find(x=>!x.committed&&!rowStarted(x));if(!r){r=newBillRow();billRows.push(r)}
   const cat=s.category==="gold"?"gold":s.category==="silver"?"silver":s.category==="utensil"?"bartan":"other";
-  Object.assign(r,{stockId:s.id,category:cat,description:s.name,hsn:s.hsn||"7113",gst:s.gst,weight:s.weight||"",purity:s.purity||"",rate:rateFor(cat,s.purity)||round2(s.rate),stockPrice:Number(s.rate)||0,makingPct:s.makingPct||0,makingMode:"pct",wastagePct:s.wastagePct||0,huid:s.huid||"",committed:true});
+  Object.assign(r,{stockId:s.id,category:cat,description:s.name,hsn:s.hsn||"7113",gst:s.gst,weight:s.weight||"",purity:s.purity||"",rate:rateFor(cat,s.purity)||round2(s.rate),stockPrice:Number(s.rate)||0,makingPct:s.makingPct||"",makingMode:"pct",wastagePct:s.wastagePct||"",huid:s.huid||"",committed:true});
   recomputeMaking(r);scanEl.value="";drawRows();toast(s.name+" added from scan")};
  const vEl=$("#billVoucher");if(vEl)vEl.onchange=summary;
  $("#downloadBill").onclick=()=>{const d=draftInvoice();
@@ -2465,7 +2535,7 @@ function viewStock(){
  <div class="field"><label>Cost Price (₹)</label><input name="cost" type="number" step="0.01" min="0"></div>
  <div class="field"><label>Supplier</label><input name="supplier"></div>
  <div class="field"><label>Location / Counter</label><input name="location"></div>
- <div class="field"><label>GST %</label><input name="gst" type="number" step="0.01" value="3"></div><div class="field"><label>Default Making %</label><input name="makingPct" type="number" step="0.01" min="0" value="0"></div><div class="field"><label>Default Wastage %</label><input name="wastagePct" type="number" step="0.01" min="0" value="0"></div></div>
+ <div class="field"><label>GST %</label><input name="gst" type="number" step="0.01" value="3"></div><div class="field"><label>Default Making %</label><input name="makingPct" type="number" step="0.01" min="0" placeholder="0"></div><div class="field"><label>Default Wastage %</label><input name="wastagePct" type="number" step="0.01" min="0" placeholder="0"></div></div>
  <div class="toolbar"><button class="btn gold">+ Add Item</button><label style="margin-left:auto"><input type="checkbox" id="stockShowDeleted" ${showDeletedSimple?"checked":""}> Show deleted</label></div></form><p class="muted small">Showing latest ${LIM.pageSize} items.</p>
  <div class="toolbar"><input type="search" id="stockSearch" placeholder="Search stock (name, SKU, HUID)..." value="${esc(stockSearchQ)}"></div>
  <div class="table-wrap"><table><tr><th>SKU</th><th>Item</th><th>Category</th><th>Purity / HUID</th><th>Weight</th><th>Qty</th><th>Rate</th><th>Status</th><th>Action</th></tr>
