@@ -424,7 +424,6 @@ th{text-align:left;font-size:11px;letter-spacing:.1em;text-transform:uppercase;c
  .tl-row .grow{min-width:0}
 }
 @media(max-width:560px){.product-grid{grid-template-columns:1fr 1fr;gap:10px}.product .body{padding:11px 12px 13px}.product h3{font-size:17px}.product .price{font-size:16px}.kpis{grid-template-columns:1fr 1fr;gap:10px}.kpi{padding:14px}.rate-grid{grid-template-columns:1fr 1fr}.rate-card{padding:16px}.rate-card .rate{font-size:27px;overflow-wrap:anywhere}.stats{display:grid;grid-template-columns:1fr 1fr;gap:16px 8px}.stats .stat{padding:2px 12px}.stats .stat:nth-child(odd){padding-left:0;border-left:0}.stats .stat svg{width:27px;height:27px}.hero-actions .btn{padding:12px 18px;font-size:14px}.form-grid-2{grid-template-columns:1fr}.nav a:not(.btn){display:none}.rel-strip{grid-template-columns:1fr 1fr!important}}
-@media print{body>*{display:none!important}#print-area{display:block!important}@page{size:A4;margin:12mm}}
 @media(prefers-reduced-motion:reduce){.ticker-track{animation:none}.product{animation:none}html{scroll-behavior:auto}html.js-reveal [data-reveal]{opacity:1;transform:none;transition:none}.collage .ph,.product .art img{transition:none}}
 .toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,90px);background:#fff;color:var(--navy);border:1.5px solid var(--gold);padding:13px 20px;border-radius:12px;font-weight:700;font-size:14px;box-shadow:0 14px 34px rgba(0,0,0,.3);transition:transform .3s ease;z-index:90;max-width:min(92vw,520px);text-align:center}
 .toast.show{transform:translate(-50%,0)}
@@ -650,6 +649,9 @@ html.js-reveal [data-reveal].revealed{opacity:1;transform:none;transition:opacit
  .inv-sheet{box-shadow:none;border:0;border-radius:0}
  .inv-body{padding:6px 2px}
  .no-print{display:none!important}
+ .inv-table-wrap{overflow:visible!important;margin:0;padding:0}
+ .inv-table{min-width:0!important}
+ .mobile-nav{display:none!important}
 }
 
 /* Billing: summary + Save/Preview/Download/WhatsApp stick together as one
@@ -726,3 +728,26 @@ section[id]{scroll-margin-top:150px}
 .sk-mobile-tabs .sk-tab.active{background:linear-gradient(135deg,var(--gold2),var(--gold));color:var(--on-gold);border-color:transparent}
 @media(max-width:640px){.sk-status{margin-top:2px}.sk-kpi{min-height:104px}}
 @media(prefers-reduced-motion:reduce){.sk,.sk-dot,.sk-progress i{animation:none}.sk-progress i{width:100%}}
+
+/* QA part C: compact mobile header nav (section links were hidden with
+   no replacement), invoice table scrolls sideways on phones instead of
+   squeezing 8 columns (desktop/print layout unchanged). */
+.mobile-nav{display:none}
+@media(max-width:900px){
+ .mobile-nav{display:flex;gap:8px;overflow-x:auto;-webkit-overflow-scrolling:touch;
+  padding:8px 14px;background:var(--navy,#0d1b33);scrollbar-width:none}
+ .mobile-nav::-webkit-scrollbar{display:none}
+ .mobile-nav a{flex:none;color:#f3e5c3;text-decoration:none;font-weight:700;font-size:13.5px;
+  padding:7px 12px;border:1px solid rgba(230,198,92,.45);border-radius:999px;white-space:nowrap}
+}
+.inv-table-wrap{overflow:visible}
+@media(max-width:640px){
+ .inv-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 -4px;padding:0 4px}
+ .inv-table{min-width:620px;font-size:11.5px}
+ .inv-table th{font-size:9.5px;letter-spacing:.05em;padding:9px 7px;overflow-wrap:normal}
+ .inv-table td{padding:10px 7px;white-space:nowrap;overflow-wrap:normal}
+ .inv-table td:first-child{white-space:normal;min-width:130px}
+ .inv-table .amt{font-size:12px}
+ .inv-table .sm{font-size:10.5px}
+ .inv-table .it{font-size:12.5px}
+}

@@ -8,16 +8,94 @@ const CFG=window.KJ_CONFIG, SHOP=CFG.shop;
 try{Object.assign(SHOP,JSON.parse(localStorage.getItem("kj_shop_override")||"{}"))}catch(e){}
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const fin=n=>{const v=Number(n);return Number.isFinite(v)?v:0};
+const devDigits=v=>String(v??"").replace(/[\u0966-\u096F]/g,d=>String(d.charCodeAt(0)-0x966));
+const fin=n=>{const v=Number(devDigits(n));return Number.isFinite(v)?v:0};
 const round2=n=>Math.round((fin(n)+Number.EPSILON)*100)/100;
+const round3=n=>Math.round((fin(n)+Number.EPSILON)*1000)/1000;
+// Billing validation caps (single source; mirrored in billErrors):
+// qty whole pieces 1-50, weight max 3 decimals, making 0-100%,
+// wastage (VA) 0-50% (generous: VA rarely exceeds 25%),
+// hallmark Rs 0-10,000 per line, GST only standard slabs.
+const GST_SLABS=[0,3,5,12,18,28];
+const CAPS={qtyMax:50,weightMax:1000,makingPctMax:100,wastagePctMax:50,hallmarkMax:10000,rateMax:200000};
+const decPlaces=v=>{const t=devDigits(v).trim();const m=t.match(/\.([0-9]+)$/);return m?m[1].length:0};
+const newUuid=()=>{try{if(crypto.randomUUID)return crypto.randomUUID()}catch(e){}
+ return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,c=>{const r=Math.random()*16|0;return (c==="x"?r:(r&0x3|0x8)).toString(16)})};
+// CSV formula-injection guard: text cells starting = + - @ tab CR get a
+// leading apostrophe so Excel/Sheets never execute them. Numbers stay numeric.
+const csvCell=x=>{if(typeof x==="number")return x;const t=String(x??"");return /^[=+\-@\t\r]/.test(t)?"'"+t:t};
+const sanitizeSearchQ=q=>String(q||"").replace(/[,()*%\\"]/g," ").replace(/\s+/g," ").trim();
 const inr=n=>"₹"+fin(n).toLocaleString("en-IN",{maximumFractionDigits:2});
 const istKey=d=>{const x=d instanceof Date?d:new Date(d);return isNaN(x)?"":x.toLocaleDateString("en-CA",{timeZone:"Asia/Kolkata"})};
 const today=()=>istKey(new Date());
 const fmtDateIST=v=>{if(!v)return "—";const d=new Date(String(v).includes("T")?v:v+"T00:00:00+05:30");return isNaN(d)?String(v):d.toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric",timeZone:"Asia/Kolkata"})};
 const fmtDateTimeIST=v=>{const d=new Date(v);return isNaN(d)?String(v||"—"):d.toLocaleString("en-IN",{day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit",hour12:true,timeZone:"Asia/Kolkata"})};
-const phone10=v=>{let d=String(v||"").replace(/\D/g,"");if(d.length===12&&d.startsWith("91"))d=d.slice(2);if(d.length===11&&d.startsWith("0"))d=d.slice(1);return d};
+const phone10=v=>{let d=devDigits(v).replace(/\D/g,"");if(d.length===12&&d.startsWith("91"))d=d.slice(2);if(d.length===11&&d.startsWith("0"))d=d.slice(1);return d};
 const validMobile=v=>/^[6-9]\d{9}$/.test(phone10(v));
 const statusLabel=v=>String(v||"").replace(/_/g," ").replace(/\b\w/g,c=>c.toUpperCase());
+// Clipboard with fallback: writeText can reject (permissions/insecure
+// context); never leave the user thinking the link was copied.
+async function copyText(text,okMsg){
+ try{if(!navigator.clipboard||!navigator.clipboard.writeText)throw new Error("no clipboard");
+  await navigator.clipboard.writeText(text);toast(okMsg);return true}
+ catch(e){
+  try{const ta=document.createElement("textarea");ta.value=text;ta.style.position="fixed";ta.style.opacity="0";
+   document.body.appendChild(ta);ta.select();const ok=document.execCommand("copy");ta.remove();
+   if(ok){toast(okMsg);return true}}catch(_){}
+  toast("Copy failed — long-press the link to copy it manually");return false;
+ }
+}
+// Double-submit guard for forms: first submit disables the submit button
+// and blocks repeats. Handlers that re-render replace the form anyway;
+// releaseSubmit() is for cancel/validation paths that keep the form.
+function beginSubmit(form){
+ if(!form||form.dataset.kjBusy)return false;
+ form.dataset.kjBusy="1";
+ const b=form.querySelector('button[type="submit"],button:not([type])');
+ if(b)b.disabled=true;
+ return true;
+}
+function releaseSubmit(form){
+ if(!form)return;delete form.dataset.kjBusy;
+ const b=form.querySelector('button[type="submit"],button:not([type])');
+ if(b)b.disabled=false;
+}
+function beginButton(btn){
+ if(!btn||btn.disabled||btn.dataset.kjBusy)return false;
+ btn.dataset.kjBusy="1";btn.disabled=true;return true;
+}
+function releaseButton(btn){if(btn&&btn.isConnected){delete btn.dataset.kjBusy;btn.disabled=false}}
+// Accessibility: connect every .field label to its control (for/id).
+let _labelSeq=0;
+function enhanceLabels(root){
+ (root||document).querySelectorAll(".field").forEach(f=>{
+  const label=f.querySelector("label");if(!label||label.htmlFor)return;
+  const ctl=f.querySelector("input,select,textarea");if(!ctl)return;
+  if(!ctl.id)ctl.id="kj-field-"+(++_labelSeq);
+  label.htmlFor=ctl.id;
+ });
+}
+// Devanagari digits typed/pasted into numeric-ish fields become 0-9
+// (type=number would otherwise silently reject them).
+const isNumericField=el=>!!el&&el.tagName==="INPUT"&&
+ (["number","tel"].includes(el.type)||["numeric","decimal","tel"].includes(el.getAttribute("inputmode")||"")||
+  /phone|mobile|pin|amount|weight|rate|qty|search/i.test((el.id||"")+" "+(el.name||"")));
+document.addEventListener("beforeinput",e=>{
+ const el=e.target;
+ if(!isNumericField(el)||!e.data||!/[\u0966-\u096F]/.test(e.data))return;
+ e.preventDefault();
+ const text=devDigits(e.data);
+ try{el.setRangeText(text,el.selectionStart,el.selectionEnd,"end")}catch(_){el.value=devDigits(el.value)+text}
+ el.dispatchEvent(new Event("input",{bubbles:true}));
+},true);
+document.addEventListener("paste",e=>{
+ const el=e.target;if(!isNumericField(el))return;
+ const text=(e.clipboardData||window.clipboardData)?.getData("text")||"";
+ if(!/[\u0966-\u096F]/.test(text))return;
+ e.preventDefault();
+ try{el.setRangeText(devDigits(text),el.selectionStart,el.selectionEnd,"end")}catch(_){el.value=devDigits(text)}
+ el.dispatchEvent(new Event("input",{bubbles:true}));
+},true);
 function confirmDialog(title,msg,btn){return new Promise(resolve=>{document.querySelector(".kj-confirm-overlay")?.remove();
  const ov=document.createElement("div");ov.className="kj-confirm-overlay no-print";
  ov.innerHTML=`<div class="kj-confirm-card" role="alertdialog" aria-modal="true"><h3>${esc(title)}</h3><p class="muted">${esc(msg)}</p><div class="kj-confirm-btns"><button type="button" class="btn" data-c-no>Cancel</button><button type="button" class="btn gold" data-c-yes>${esc(btn||"Confirm")}</button></div></div>`;
@@ -66,20 +144,29 @@ const seed={
  orders:[{id:"o1",customerId:"c3",customerName:"Ramesh Kumar",phone:"9876543212",item:"Silver payal repair",advance:500,estimate:1500,due:today(),status:"ready",deleted:false}],
  audit:[], offlineQueue:[], invoiceSeq:1002, estimates:[], vouchers:[], cashbook:[]
 };
-const DEMO = CFG.demoMode || new URLSearchParams(location.search).get("demo")==="1";
+// Demo mode (seed data + demo login) is LOCALHOST ONLY. On the live
+// hostname ?demo=1 / demoMode are ignored, so real bills can never be
+// entered into demo data that would never sync.
+const IS_LOCAL_HOST=["localhost","127.0.0.1","::1",""].includes(location.hostname)||location.hostname.endsWith(".local");
+const DEMO = IS_LOCAL_HOST && (CFG.demoMode || new URLSearchParams(location.search).get("demo")==="1");
 const LIVE = !DEMO && window.KJ_API && window.KJ_API.enabled;
 const emptyDb=()=>({rates:{k24:0,k22:0,k18:0,silver:0,updated:"—"},customers:[],stock:[],invoices:[],payments:[],girvi:[],schemes:[],karigar:[],orders:[],audit:[],offlineQueue:[],invoiceSeq:1001,estimates:[],vouchers:[],cashbook:[],khata:{},totals:null});
 let db;
 if(LIVE){db=emptyDb();try{db.offlineQueue=JSON.parse(localStorage.getItem("kj_offline_queue")||"[]")}catch(e){}}
-else{try{db=JSON.parse(localStorage.getItem("kj_db_v1"))||structuredClone(seed)}catch(e){db=structuredClone(seed)}}
-let session=LIVE?null:JSON.parse(sessionStorage.getItem("kj_session")||"null");
+else if(DEMO){try{db=JSON.parse(localStorage.getItem("kj_db_v1"))||structuredClone(seed)}catch(e){db=structuredClone(seed)}}
+else db=emptyDb(); // live hostname without live API: no seed, no demo data
+let session=DEMO?JSON.parse(sessionStorage.getItem("kj_session")||"null"):null;
 let adminLoaded=false, adminLoading=false, adminLoadError="", adminLoadWarnings=[];
 let adminTab="dashboard", notice="", noticeKind="error";
 let recoveryTokens=null, recoveryError="";
+let billDraftDirty=false;
+let flushBillDraft=null; // set by Billing view: save draft immediately
 // ---- Login: mobile-or-email ID + same-browser passcode quick unlock ----
 // Full login (mobile/email + password) is required on a new browser and
 // again after FULL_LOGIN_MS. Within that window, on THIS browser only, a
-// 4-6 digit passcode unlocks after Logout/Lock or PASS_IDLE_MS inactivity.
+// 6-digit passcode (screen lock only, not a password) unlocks after
+// Logout/Lock or PASS_IDLE_MS inactivity. Idle lock applies ALWAYS:
+// with no passcode set, idle forces a full login instead.
 // Passcode is stored only as a PBKDF2 hash (never plain). 5 wrong tries
 // wipe the passcode + stored session and force a full login.
 const AUTH_CFG=CFG.login||{};
@@ -92,8 +179,14 @@ let authMeta=lsGet("kj_auth_meta");   // {userKey,name,role,fullAuthAt,lastActiv
 let passRec=lsGet("kj_passcode");     // {salt,hash,iter,userKey,name,role,setAt,attempts}
 let passcodePromptSkipped=false, forceFullLogin=false;
 function loginEmailFor(input){
- const raw=String(input||"").trim();
- if(raw.includes("@"))return raw.toLowerCase();
+ // Known shop logins only: the owner email / configured staff emails, or
+ // a configured mobile. Arbitrary emails are never attempted (login or
+ // password reset), so reset mail cannot be sprayed at strangers.
+ const raw=devDigits(input).trim();
+ const known=new Set();
+ if(AUTH_CFG.ownerEmail)known.add(String(AUTH_CFG.ownerEmail).toLowerCase());
+ (AUTH_CFG.users||[]).forEach(u=>{if(u&&u.email)known.add(String(u.email).toLowerCase())});
+ if(raw.includes("@")){const e=raw.toLowerCase();return known.has(e)?e:null}
  const map={};
  [SHOP.whatsapp,SHOP.mobile2].forEach(n=>{if(n&&AUTH_CFG.ownerEmail)map[phone10(n)]=String(AUTH_CFG.ownerEmail).toLowerCase()});
  (AUTH_CFG.users||[]).forEach(u=>{if(u&&u.mobile&&u.email)map[phone10(u.mobile)]=String(u.email).toLowerCase()});
@@ -131,7 +224,7 @@ async function hashPasscode(pin,saltB64,iter){
  return b64(new Uint8Array(bits));
 }
 async function setPasscode(pin){
- if(!/^\d{4,6}$/.test(String(pin)))throw new Error("Passcode must be 4 to 6 digits.");
+ if(!/^\d{6}$/.test(devDigits(pin).trim()))throw new Error("Passcode must be exactly 6 digits.");
  const salt=b64(crypto.getRandomValues(new Uint8Array(16))),iter=120000;
  passRec={salt,hash:await hashPasscode(pin,salt,iter),iter,
   userKey:currentUserKey()||(authMeta&&authMeta.userKey)||"",
@@ -148,34 +241,63 @@ async function verifyPasscode(pin){
 function clearStoredSession(){
  if(LIVE){try{const pr=window.KJ_API.signOut();if(pr&&pr.catch)pr.catch(()=>{})}catch(e){}
   if(window.KJ_API.clearSession)window.KJ_API.clearSession()}
+ try{localStorage.removeItem("kj_sb_session")}catch(e){}
  sessionStorage.removeItem("kj_session");
 }
+// Wipe shop data from memory on lock/logout/expiry (rates are public and
+// stay so the storefront keeps working). The offline queue is re-read
+// from storage after unlock; a billing draft autosave survives a
+// passcode lock but is cleared on full logout/expiry by the callers.
+function clearDbMemory(){
+ const rates=db?db.rates:null;
+ db=emptyDb();if(rates)db.rates=rates;
+ adminLoaded=false;adminLoadError="";adminLoadWarnings=[];
+ try{billRows=[newBillRow()]}catch(e){}
+}
+function clearBillDraftStorage(){
+ try{localStorage.removeItem("kj_bill_draft_v1")}catch(e){}
+ billDraftDirty=false;
+}
 function expireStoredSession(msg){
- clearStoredSession();session=null;adminLoaded=false;adminLoadError="";authMeta=null;lsSet("kj_auth_meta",null);
+ clearStoredSession();clearDbMemory();clearBillDraftStorage();
+ session=null;authMeta=null;lsSet("kj_auth_meta",null);
  forceFullLogin=false;notice=msg||"For safety, please login with your mobile / email and password.";noticeKind="error";
 }
 function fullLogout(msg){
- clearStoredSession();session=null;adminLoaded=false;adminLoadError="";
+ // Offline queue holds customer PII: clear it on full logout. Sync from
+ // Reports before logging out (queue count is shown on Dashboard/Reports).
+ // Passcode Lock does NOT clear it (same user unlocks on this browser).
+ try{localStorage.removeItem("kj_offline_queue")}catch(e){}
+ clearStoredSession();clearDbMemory();clearBillDraftStorage();session=null;
  authMeta=null;passRec=null;lsSet("kj_auth_meta",null);lsSet("kj_passcode",null);
  forceFullLogin=false;notice=msg||"";noticeKind=msg?"error":"success";renderAdmin();
 }
 function lockNow(){
- if(!passRec||!authMeta){fullLogout();return}
+ // Idle/manual lock ALWAYS applies. With a passcode it is a screen lock
+ // (stored session kept for quick unlock, shop data wiped from memory);
+ // without one it is a full logout and the next entry needs the password.
+ if(!passRec||!authMeta){fullLogout("Locked after inactivity. Please login with your mobile / email and password.");return}
  authMeta.locked=true;authMeta.lastActiveAt=Date.now();lsSet("kj_auth_meta",authMeta);
- session=null;adminLoaded=false;notice="";noticeKind="error";renderAdmin();
+ if(flushBillDraft)try{flushBillDraft()}catch(e){}
+ clearDbMemory();
+ session=null;notice="";noticeKind="error";
+ if(location.hash.startsWith("#/admin"))renderAdmin();else route();
 }
 // Local-only idle watcher (no network): lock after inactivity, force full
 // login after the full-login window. Activity resets lastActiveAt above.
 const _idleTimer=setInterval(()=>{
- if(!session||!authMeta||!location.hash.startsWith("#/admin"))return;
- if(fullLoginExpired()){expireStoredSession(`${FULL_LOGIN_HOURS} hours complete — please login again with your mobile / email and password.`);renderAdmin()}
- else if(passRec&&idleTooLong())lockNow();
+ if(!session||!authMeta)return; // any page, passcode or not
+ if(fullLoginExpired()){
+  expireStoredSession(`${FULL_LOGIN_HOURS} hours complete — please login again with your mobile / email and password.`);
+  if(location.hash.startsWith("#/admin"))renderAdmin();else route();
+ }
+ else if(idleTooLong())lockNow();
 },60000);
 if(_idleTimer&&_idleTimer.unref)_idleTimer.unref();
 function renderPasscode(){
  const name=(authMeta&&authMeta.name)||(passRec&&passRec.name)||SHOP.owner;
  const left=passRec?Math.max(0,5-(passRec.attempts||0)):0;
- $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="passcodeForm">${loginHead("Welcome back, "+esc(name),"Enter your passcode to unlock the admin panel on this browser.")}
+ $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="passcodeForm">${loginHead("Welcome back, "+name,"Enter your 6-digit screen-lock passcode to unlock the admin panel on this browser.")}
  ${notice?`<div class="notice ${noticeKind}">${esc(notice)}</div>`:""}
  <div class="field"><label>Passcode</label><div class="input-wrap pass-wrap"><span class="input-ic">${icon("lock")}</span><input name="pin" type="password" required inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" autocomplete="off" placeholder="Passcode" style="text-align:center;letter-spacing:.35em;font-size:20px"></div></div>
  ${left<5?`<p class="muted" style="font-size:13px;text-align:center">${left} attempt${left===1?"":"s"} left before full login is required.</p>`:""}
@@ -186,8 +308,8 @@ function renderPasscode(){
  const pin=$("#passcodeForm [name=pin]");if(pin)pin.focus();
  $("#usePassword").onclick=e=>{e.preventDefault();forceFullLogin=true;notice="";renderAdmin()};
  $("#fullSignOut").onclick=e=>{e.preventDefault();fullLogout("Signed out completely. Login with your mobile / email and password.")};
- $("#passcodeForm").onsubmit=async e=>{e.preventDefault();
-  const val=String(new FormData(e.target).get("pin")||"").trim();
+ $("#passcodeForm").onsubmit=async e=>{e.preventDefault();if(!beginSubmit(e.target))return;
+  const val=devDigits(new FormData(e.target).get("pin")||"").trim();
   let ok=false;try{ok=await verifyPasscode(val)}catch(err){ok=false}
   if(!ok){
    passRec.attempts=(passRec.attempts||0)+1;lsSet("kj_passcode",passRec);
@@ -196,6 +318,7 @@ function renderPasscode(){
   }
   passRec.attempts=0;lsSet("kj_passcode",passRec);
   authMeta.locked=false;authMeta.lastActiveAt=Date.now();lsSet("kj_auth_meta",authMeta);
+  if(LIVE){try{db.offlineQueue=JSON.parse(localStorage.getItem("kj_offline_queue")||"[]")}catch(e){}}
   notice="";noticeKind="error";
   if(!LIVE){try{session=JSON.parse(sessionStorage.getItem("kj_session")||"null")}catch(err){session=null}
    if(session)audit("unlock","admin",session.role)}
@@ -205,17 +328,17 @@ function renderPasscode(){
 function passcodeBanner(){
  if(!session||passRec||passcodePromptSkipped)return "";
  return `<form id="passcodeSetForm" class="card" style="margin-bottom:18px;border:1.5px solid var(--gold2)">
- <h3>Set a quick-unlock passcode</h3>
- <p class="muted">On this browser, unlock with a 4–6 digit passcode after logout or ${Math.round(PASS_IDLE_MS/60000)} minutes idle — no need to type mobile/email and password every time. After ${Math.round(FULL_LOGIN_MS/3600000)} hours, full login will be asked again. On any other browser, full login is always required.</p>
- <div class="form"><div class="field"><label>New passcode</label><input name="pin" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" autocomplete="off" placeholder="4–6 digits" required></div>
- <div class="field"><label>Confirm passcode</label><input name="pin2" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" autocomplete="off" placeholder="Type again" required></div></div>
+ <h3>Set a quick-unlock passcode (screen lock)</h3>
+ <p class="muted">On this browser, unlock with a 6-digit passcode after logout or ${Math.round(PASS_IDLE_MS/60000)} minutes idle. This is a screen lock for this browser only — not a replacement for your login password. — no need to type mobile/email and password every time. After ${Math.round(FULL_LOGIN_MS/3600000)} hours, full login will be asked again. On any other browser, full login is always required.</p>
+ <div class="form"><div class="field"><label>New passcode</label><input name="pin" type="password" inputmode="numeric" pattern="[0-9]*" minlength="6" maxlength="6" autocomplete="off" placeholder="6 digits" required></div>
+ <div class="field"><label>Confirm passcode</label><input name="pin2" type="password" inputmode="numeric" pattern="[0-9]*" minlength="6" maxlength="6" autocomplete="off" placeholder="Type again" required></div></div>
  <div class="toolbar"><button class="btn gold">Set Passcode</button><button type="button" class="btn" id="passcodeSkip">Skip for now</button></div></form>`;
 }
 function bindPasscodeForm(formId){
  const f=document.getElementById(formId);if(!f)return;
  const skip=f.querySelector("#passcodeSkip");if(skip)skip.onclick=()=>{passcodePromptSkipped=true;renderAdmin()};
- f.onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.target);
-  const pin=String(fd.get("pin")||"").trim(),pin2=String(fd.get("pin2")||"").trim();
+ f.onsubmit=async e=>{e.preventDefault();if(!beginSubmit(e.target))return;const fd=new FormData(e.target);
+  const pin=devDigits(fd.get("pin")||"").trim(),pin2=devDigits(fd.get("pin2")||"").trim();
   if(pin!==pin2){notice="Error: Both passcodes do not match. Please type again.";renderAdmin();return}
   try{await setPasscode(pin);audit("update","passcode",session.role,"quick-unlock set");
    notice="Quick-unlock passcode set for this browser.";noticeKind="success"}
@@ -223,7 +346,7 @@ function bindPasscodeForm(formId){
   renderAdmin()};
 }
 
-function save(){if(LIVE){localStorage.setItem("kj_offline_queue",JSON.stringify(db.offlineQueue));return}localStorage.setItem("kj_db_v1",JSON.stringify(db))}
+function save(){if(LIVE){localStorage.setItem("kj_offline_queue",JSON.stringify(db.offlineQueue));return}if(DEMO)localStorage.setItem("kj_db_v1",JSON.stringify(db))}
 function audit(action,entity,id,detail){if(LIVE){window.KJ_API.audit(action,entity,id,detail);return}db.audit.unshift({at:new Date().toISOString(),by:session?session.name:"public",action,entity,id,detail:detail||""});db.audit=db.audit.slice(0,300);save()}
 function customerBalance(cid){
  if(LIVE&&db.khata[cid])return Math.max(0,db.khata[cid].totalPurchases-db.khata[cid].totalPaid);
@@ -268,6 +391,8 @@ async function loadAutoRates(force){
   return null;
  }
 }
+const mapCustomerRow=c=>({id:c.id,name:c.name,phone:c.phone||"",address:c.address||"",token:c.public_token,deleted:!!c.deleted_at});
+const mapStockRow=x=>({id:x.id,sku:x.sku||"",name:x.name,category:x.category,purity:x.purity||"",huid:x.huid||"",hsn:x.hsn,weight:num(x.weight_grams),qty:num(x.qty),rate:num(x.rate),gst:num(x.gst_percent),makingPct:num(x.making_percent),wastagePct:num(x.wastage_percent),thumb:x.photo_thumb_url||"",publicVisible:!!x.public_visible,deleted:!!x.deleted_at});
 async function loadAdminData(){
  const api=window.KJ_API, L=LIM.pageSize;
  loadAutoRates().then(()=>{applyEffectiveRates();if(adminLoaded&&location.hash.startsWith('#/admin'))renderAdmin()});
@@ -278,9 +403,10 @@ async function loadAdminData(){
  const _specs=[["customers"],["stock"],["invoices"],["payments"],["girvi"],["schemes"],["khata"],["totals"],["settings"]];
  const _results=await Promise.allSettled([
   api.list("customers",{select:"id,name,phone,address,public_token,deleted_at",order:"created_at.desc",limit:L}),
-  api.list("stock_items",{select:"id,sku,name,category,purity,huid,hsn,weight_grams,qty,rate,gst_percent,photo_thumb_url,public_visible,deleted_at",order:"created_at.desc",limit:L})
+  api.list("stock_items",{select:"id,sku,name,category,purity,huid,hsn,weight_grams,qty,rate,gst_percent,making_percent,wastage_percent,photo_thumb_url,public_visible,deleted_at",order:"created_at.desc",limit:L})
    .catch(()=>api.list("stock_items",{select:"id,sku,name,category,purity,huid,hsn,weight_grams,qty,rate,gst_percent,photo_thumb_url,deleted_at",order:"created_at.desc",limit:L})),
-  api.list("invoices",{select:"id,invoice_no,customer_id,customer_name,customer_phone,customer_address,taxable_amount,cgst_amount,sgst_amount,round_off,grand_total,amount_paid,payment_mode,status,created_at,deleted_at",order:"created_at.desc",limit:L}),
+  api.list("invoices",{select:"id,invoice_no,customer_id,customer_name,customer_phone,customer_address,taxable_amount,cgst_amount,sgst_amount,round_off,grand_total,amount_paid,payment_mode,status,due_date,client_offline_id,created_at,deleted_at",order:"created_at.desc",limit:L})
+   .catch(()=>api.list("invoices",{select:"id,invoice_no,customer_id,customer_name,customer_phone,customer_address,taxable_amount,cgst_amount,sgst_amount,round_off,grand_total,amount_paid,payment_mode,status,created_at,deleted_at",order:"created_at.desc",limit:L})),
   api.list("payments",{select:"id,customer_id,invoice_id,amount,mode,note,created_at,deleted_at",order:"created_at.desc",limit:L}),
   api.list("girvi",{select:"id,customer_id,customer_name,item_description,weight_grams,loan_amount,interest_percent_monthly,due_date,status,deleted_at",order:"created_at.desc",limit:L}),
   api.list("gold_schemes",{select:"id,customer_id,customer_name,monthly_amount,months_total,months_paid,next_due_date,status,deleted_at",order:"created_at.desc",limit:L}),
@@ -302,9 +428,9 @@ async function loadAdminData(){
  const stockById={};stock.forEach(x=>stockById[x.id]=x);
  const itemsBy={};items.forEach(x=>{(itemsBy[x.invoice_id]=itemsBy[x.invoice_id]||[]).push({stockId:x.stock_item_id||"",description:x.description,hsn:x.hsn,qty:num(x.qty),rate:num(x.rate),gst:num(x.gst_percent),weight:x.weight_grams||"",purity:x.purity||"",making:num(x.making_charge),makingPct:num(x.making_percent),wastagePct:num(x.wastage_percent),wastage:num(x.wastage_charge),hallmark:num(x.hallmark_charge),huid:x.huid||(stockById[x.stock_item_id]||{}).huid||"",amount:num(x.amount)})});
  const invNo={};invoices.forEach(i=>invNo[i.id]=i.invoice_no);
- db.customers=customers.map(c=>({id:c.id,name:c.name,phone:c.phone||"",address:c.address||"",token:c.public_token,deleted:!!c.deleted_at}));
- db.stock=stock.map(x=>({id:x.id,sku:x.sku||"",name:x.name,category:x.category,purity:x.purity||"",huid:x.huid||"",hsn:x.hsn,weight:num(x.weight_grams),qty:num(x.qty),rate:num(x.rate),gst:num(x.gst_percent),thumb:x.photo_thumb_url||"",publicVisible:!!x.public_visible,deleted:!!x.deleted_at}));
- db.invoices=invoices.map(i=>({id:i.id,no:i.invoice_no,date:istKey(i.created_at),createdAt:i.created_at,customerId:i.customer_id,customerName:i.customer_name,phone:i.customer_phone||"",address:i.customer_address||"",items:itemsBy[i.id]||[],taxable:num(i.taxable_amount),cgst:num(i.cgst_amount),sgst:num(i.sgst_amount),round:num(i.round_off),total:num(i.grand_total),paid:num(i.amount_paid),paymentMode:i.payment_mode||"",status:i.status,deleted:!!i.deleted_at})).reverse();
+ db.customers=customers.map(mapCustomerRow);
+ db.stock=stock.map(mapStockRow);
+ db.invoices=invoices.map(i=>({id:i.id,no:i.invoice_no,date:istKey(i.created_at),createdAt:i.created_at,customerId:i.customer_id,customerName:i.customer_name,phone:i.customer_phone||"",address:i.customer_address||"",items:itemsBy[i.id]||[],taxable:num(i.taxable_amount),cgst:num(i.cgst_amount),sgst:num(i.sgst_amount),round:num(i.round_off),total:num(i.grand_total),paid:num(i.amount_paid),paymentMode:i.payment_mode||"",status:i.status,dueDate:i.due_date||"",offlineId:i.client_offline_id||"",deleted:!!i.deleted_at})).reverse();
  db.payments=payments.filter(x=>!x.deleted_at).map(x=>({id:x.id,customerId:x.customer_id,invoiceNo:invNo[x.invoice_id]||"Khata payment",amount:num(x.amount),mode:x.mode||"",date:istKey(x.created_at),note:x.note||""})).reverse();
  db.girvi=girvi.map(g=>({id:g.id,customerId:g.customer_id,customerName:g.customer_name,item:g.item_description,weight:num(g.weight_grams),loan:num(g.loan_amount),interest:num(g.interest_percent_monthly),due:g.due_date||"",status:g.status,deleted:!!g.deleted_at}));
  db.schemes=schemes.map(x=>({id:x.id,customerId:x.customer_id,customerName:x.customer_name,monthly:num(x.monthly_amount),totalMonths:x.months_total,paidMonths:x.months_paid,nextDue:x.next_due_date||"",status:x.status,deleted:!!x.deleted_at}));
@@ -315,10 +441,13 @@ async function loadAdminData(){
  // whatever their grants/RLS state.
  const st=settings&&settings[0];
  if(st&&st.shop_name){SHOP.name=st.shop_name;if(st.owner_name)SHOP.owner=st.owner_name;if(st.address)SHOP.address=st.address;
-  if(st.gstin)SHOP.gstin=st.gstin;if(st.whatsapp)SHOP.whatsapp=String(st.whatsapp);if(st.mobile2)SHOP.mobile2=String(st.mobile2)}
+  if(st.gstin)SHOP.gstin=st.gstin;if(st.whatsapp)SHOP.whatsapp=phone10(st.whatsapp)||String(st.whatsapp).replace(/\D/g,"");if(st.mobile2)SHOP.mobile2=phone10(st.mobile2)||String(st.mobile2).replace(/\D/g,"")}
  if(st){ownerRates={k24:num(st.rate_24k),k22:num(st.rate_22k),k18:num(st.rate_18k),silver:num(st.rate_silver),updated:st.rate_updated_at?new Date(st.rate_updated_at).toLocaleDateString("en-CA",{timeZone:"Asia/Kolkata"}):"—"};applyEffectiveRates()}
  const seqs=invoices.map(i=>parseInt(String(i.invoice_no).replace(/\D/g,""),10)).filter(Boolean);
  db.invoiceSeq=seqs.length?Math.max.apply(null,seqs)+1:1001;
+ // If the invoices query itself failed, the local sequence is untrustworthy:
+ // billing save is blocked (billErrors) unless a server RPC numbers bills.
+ db.invoiceSeqKnown=_results[2].status==="fulfilled";
  adminLoaded=true;
  loadOptionalTables(api,L);
  // A load that finished after the watchdog fired: clear the error screen.
@@ -326,23 +455,61 @@ async function loadAdminData(){
 }
 async function loadOptionalTables(api,L){
  try{
-  const [vR,cbR,esR,kR,oR,aR]=await Promise.allSettled([
+  const [vR,cbR,esR,kR,oR,aR,pR]=await Promise.allSettled([
    api.list("old_gold_vouchers",{select:"id,voucher_no,customer_id,customer_name,weight_grams,rate,amount,balance,status,created_at",order:"created_at.desc",limit:L}),
    api.list("cash_book",{select:"id,entry_date,kind,amount,mode,note,created_at,deleted_at",order:"created_at.desc",limit:L}),
    api.list("estimates",{select:"id,estimate_no,customer_name,phone,total,status,created_at",order:"created_at.desc",limit:L}),
    api.list("karigar_jobs",{select:"id,karigar_name,work_description,weight_given_grams,weight_received_grams,making_amount,due_date,status,deleted_at",order:"created_at.desc",limit:L}),
    api.list("orders_repairs",{select:"id,customer_id,customer_name,phone,item_description,advance_amount,estimated_amount,due_date,status,deleted_at",order:"created_at.desc",limit:L}),
-   api.list("audit_log",{select:"id,action,entity,entity_id,detail,created_at",order:"created_at.desc",limit:30})]);
+   api.list("audit_log",{select:"id,actor,action,entity,entity_id,detail,created_at",order:"created_at.desc",limit:30})
+    .catch(()=>api.list("audit_log",{select:"id,action,entity,entity_id,detail,created_at",order:"created_at.desc",limit:30})),
+   api.list("profiles",{select:"id,full_name,role",limit:L})]);
   if(vR.status==="fulfilled")db.vouchers=vR.value.map(x=>({id:x.id,no:x.voucher_no,customerId:x.customer_id,customerName:x.customer_name,weight:num(x.weight_grams),rate:num(x.rate),amount:num(x.amount),balance:num(x.balance),status:x.status,date:istKey(x.created_at)}));else db.vouchers=db.vouchers||[];
   if(cbR.status==="fulfilled")db.cashbook=cbR.value.filter(x=>!x.deleted_at).map(x=>({id:x.id,date:x.entry_date||istKey(x.created_at),kind:x.kind,amount:num(x.amount),mode:x.mode||"cash",note:x.note||""}));else db.cashbook=db.cashbook||[];
   if(esR.status==="fulfilled")db.estimates=esR.value.map(x=>({id:x.id,no:x.estimate_no,customerName:x.customer_name,phone:x.phone,total:num(x.total),payload:null,status:x.status,date:istKey(x.created_at)}));else db.estimates=db.estimates||[];
   if(kR.status==="fulfilled")db.karigar=kR.value.map(x=>({id:x.id,name:x.karigar_name,work:x.work_description,weightGiven:num(x.weight_given_grams),weightReceived:num(x.weight_received_grams),amount:num(x.making_amount),due:x.due_date||"",status:x.status,deleted:!!x.deleted_at}));
   if(oR.status==="fulfilled")db.orders=oR.value.map(x=>({id:x.id,customerId:x.customer_id,customerName:x.customer_name,phone:x.phone||"",item:x.item_description,advance:num(x.advance_amount),estimate:num(x.estimated_amount),due:x.due_date||"",status:x.status,deleted:!!x.deleted_at}));
-  if(aR.status==="fulfilled")db.audit=aR.value.map(a=>({at:a.created_at,by:"",action:a.action,entity:a.entity,id:a.entity_id||"",detail:(a.detail&&a.detail.note)||""}));
+  if(aR.status==="fulfilled"){
+   const names={};
+   if(pR.status==="fulfilled")(pR.value||[]).forEach(x=>{if(x.id)names[String(x.id)]=x.full_name||x.role||""});
+   const me=window.KJ_API.session&&window.KJ_API.session();
+   db.audit=aR.value.map(a=>{
+    const actor=a.actor?String(a.actor):"";
+    const by=actor?(names[actor]||(me&&me.user&&String(me.user.id)===actor&&session?session.name:"User …"+actor.slice(-4))):"";
+    return {at:a.created_at,by,action:a.action,entity:a.entity,id:a.entity_id||"",detail:(a.detail&&a.detail.note)||""}});
+  }
   if(adminLoaded&&["cashbook","karigar","orders","dashboard","alerts"].includes(adminTab)&&location.hash.startsWith("#/admin"))renderAdmin();
  }catch(e){/* optional only — dashboard stays open */}
 }
-async function refreshAdmin(msg){try{await loadAdminData()}catch(e){notice="Error: Could not load latest data ("+e.message+")."}if(msg)notice=msg;renderAdmin()}
+// Force one token refresh (adapter refreshIfNeeded only refreshes near
+// expiry). Used once after a 401 so an expired access token with a valid
+// refresh token recovers without a full re-login; failure falls through
+// to the normal error/login path. Never loops.
+async function forceRefreshSession(){
+ if(!LIVE||!window.KJ_API||!window.KJ_API.session)return false;
+ const s=window.KJ_API.session();if(!s||!s.refresh_token)return false;
+ const sb=CFG.supabase||{};if(!sb.url||!sb.anonKey)return false;
+ try{
+  const res=await fetch(sb.url+"/auth/v1/token?grant_type=refresh_token",{method:"POST",
+   headers:{apikey:sb.anonKey,Authorization:"Bearer "+sb.anonKey,"Content-Type":"application/json"},
+   body:JSON.stringify({refresh_token:s.refresh_token})});
+  if(!res.ok)return false;
+  const body=await res.json();
+  if(!body||!body.access_token)return false;
+  window.KJ_API.adoptSession({access_token:body.access_token,
+   refresh_token:body.refresh_token||s.refresh_token,expires_at:body.expires_at||null,
+   user:body.user?{id:body.user.id,email:body.user.email}:s.user});
+  return true;
+ }catch(e){return false}
+}
+async function refreshAdmin(msg){
+ try{await loadAdminData()}
+ catch(e){
+  if(e&&e.status===401&&await forceRefreshSession()){
+   try{await loadAdminData()}catch(e2){notice="Error: Could not load latest data ("+e2.message+")."}
+  }else notice="Error: Could not load latest data ("+e.message+").";
+ }
+ if(msg)notice=msg;renderAdmin()}
 function amountWords(n){
  n=Math.round(fin(n)); if(n===0)return "Zero Rupees Only"; if(n<0)return "Minus "+amountWords(-n);
  const ones=["","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten","Eleven","Twelve","Thirteen","Fourteen","Fifteen","Sixteen","Seventeen","Eighteen","Nineteen"];
@@ -354,7 +521,7 @@ function amountWords(n){
  return out.trim()+" Rupees Only";
 }
 function waLink(phone,text){const p=String(phone||"").replace(/\D/g,"");const full=p.length===10?"91"+p:p;return "https://wa.me/"+full+"?text="+encodeURIComponent(text)}
-function customerLink(c){return location.origin+location.pathname+"#/c/"+c.token}
+function customerLink(c){return location.origin+location.pathname+"#/c/"+encodeURIComponent(c.token||"")}
 
 function invoiceLink(c,invoiceNo){return customerLink(c)+"/invoice/"+encodeURIComponent(invoiceNo)}
 function waInvoiceText(i,c){
@@ -504,36 +671,61 @@ function purityLabel(p){
 }
 function invoiceModel(i){
  const raw=i.items||[];
- const isAdj=x=>x.category==="discount"||x.category==="exchange"||fin(x.amount)<0;
+ const isAdj=x=>x.category==="discount"||x.category==="exchange"||x.category==="voucher"||fin(x.amount)<0;
  const items=raw.filter(x=>!isAdj(x));
- let discount=0,exchange=0,exchangeWeight=0,exchangeRate=0;
+ let discount=0,exchange=0,exchangeWeight=0,exchangeRate=0,voucherAmt=0,voucherNo=i.voucherNo||"";
  const hasAdj=raw.some(isAdj);
  if(!hasAdj){discount=fin(i.discount);exchange=fin(i.exchange);
-  exchangeWeight=fin(i.exchangeWeight);exchangeRate=fin(i.exchangeRate)}
+  exchangeWeight=fin(i.exchangeWeight);exchangeRate=fin(i.exchangeRate);voucherAmt=fin(i.voucherAmt)}
  raw.filter(isAdj).forEach(x=>{
   const amt=Math.abs(fin(x.amount));
-  if(x.category==="exchange"||/old gold/i.test(x.description||"")){
+  if(x.category==="voucher"||/old gold voucher/i.test(x.description||"")){voucherAmt+=amt;
+   const m=String(x.description||"").match(/\(([^)]+)\)/);if(m)voucherNo=m[1]}
+  else if(x.category==="exchange"||/old gold/i.test(x.description||"")){
    exchange+=amt;exchangeWeight=fin(x.weight)||fin(x.qty)||exchangeWeight;
    exchangeRate=Math.abs(fin(x.rate))||exchangeRate;
   }else discount+=amt;
  });
+ discount=round2(discount);exchange=round2(exchange);voucherAmt=round2(voucherAmt);
  const subtotal=round2(items.reduce((a,x)=>a+fin(x.amount),0));
  const total=round2(i.total),paid=round2(i.paid),round=round2(i.round);
  let cgst=round2(i.cgst),sgst=round2(i.sgst);
- // Taxable: stored value wins; else items-discount (exchange reduces
+ // Taxable: stored value wins; else items-discount (exchange/voucher reduce
  // payable, not taxable); else back out of total minus GST.
  let taxable=i.taxable!=null&&fin(i.taxable)>0?round2(i.taxable)
   :items.length?round2(Math.max(0,subtotal-discount))
-  :round2(Math.max(0,total+exchange-cgst-sgst-round));
+  :round2(Math.max(0,total+exchange+voucherAmt-cgst-sgst-round));
  if(!discount&&items.length&&subtotal-taxable>0.009)discount=round2(subtotal-taxable);
- // GST split: intra-state CGST must equal SGST. Repair missing/one-sided.
  let gstTotal=round2(cgst+sgst);
  if(gstTotal<=0&&total>0&&taxable>0){
-  gstTotal=round2(Math.max(0,total+exchange-taxable-round));
-  if(gstTotal<=0){ // assume 3% jewellery GST
-   taxable=round2((total+exchange)/1.03);gstTotal=round2(total+exchange-taxable)}
+  gstTotal=round2(Math.max(0,total+exchange+voucherAmt-taxable-round));
+  if(gstTotal<=0){taxable=round2((total+exchange+voucherAmt)/1.03);gstTotal=round2(total+exchange+voucherAmt-taxable)}
  }
  if(Math.abs(cgst-sgst)>0.01){cgst=round2(gstTotal/2);sgst=round2(gstTotal-cgst)}
+ // Per-slab GST breakup: discount allocated pro-rata across items;
+ // exchange/voucher never reduce taxable. Slab GST is reconciled to the
+ // stored CGST+SGST (paise diff absorbed by the largest slab) so the
+ // printed rows always sum to the Grand Total.
+ let gstSlabs=[];
+ if(items.length&&subtotal>0){
+  const bySlab={};
+  items.forEach(x=>{const g=fin(x.gst);bySlab[g]=(bySlab[g]||0)+fin(x.amount)});
+  const factor=Math.max(0,subtotal-discount)/subtotal;
+  gstSlabs=Object.keys(bySlab).map(g=>{const gst=fin(g);
+   const slabTaxable=round2(bySlab[g]*factor);
+   const slabGst=round2(slabTaxable*gst/100);
+   return {gst,taxable:slabTaxable,cgst:round2(slabGst/2),sgst:round2(slabGst-round2(slabGst/2))}})
+   .sort((a,b)=>a.gst-b.gst);
+  const slabSum=round2(gstSlabs.reduce((a,x)=>a+x.cgst+x.sgst,0));
+  const diff=round2(gstTotal-slabSum);
+  if(diff&&Math.abs(diff)<=Math.max(1,items.length)&&gstSlabs.length){
+   const big=gstSlabs.reduce((a,x)=>(x.taxable>a.taxable?x:a),gstSlabs[0]);
+   big.sgst=round2(big.sgst+diff);
+  }
+ }else{
+  const rate=taxable>0?round2(cgst/taxable*100):1.5;
+  gstSlabs=[{gst:round2(rate*2),taxable,cgst,sgst}];
+ }
  const itemGst=Math.max(0,...items.map(x=>fin(x.gst)));
  const gstRate=itemGst?itemGst/2:(taxable>0?cgst/taxable*100:1.5);
  let breakdown={};
@@ -541,10 +733,13 @@ function invoiceModel(i){
  else if(i.payments&&i.payments.length)i.payments.forEach(p=>{const m=String(p.mode||"").toLowerCase();if(["cash","upi","card"].includes(m))breakdown[m]=(breakdown[m]||0)+fin(p.amount)});
  else if(paid>0&&["cash","upi","card"].includes(i.paymentMode))breakdown[i.paymentMode]=paid;
  const goldItem=items.find(x=>fin(x.weight)>0&&/gold|22K|18K|24K/i.test((x.category||"")+" "+(x.purity||"")+" "+(x.description||"")));
- const goldRate=goldItem?fin(goldItem.rate):(db.rates.k22||0);
- return {items,discount,exchange,exchangeWeight,exchangeRate,subtotal,taxable,cgst,sgst,
+ // Prefer today's shop 22K rate: a stock piece-price item stores a derived
+ // per-gram rate, which must not be labelled as the gold rate.
+ const goldRate=(db.rates&&db.rates.k22>0)?db.rates.k22:(goldItem&&fin(goldItem.rate)<20000?fin(goldItem.rate):0);
+ return {items,discount,exchange,exchangeWeight,exchangeRate,voucherAmt,voucherNo,
+  voucherCredit:round2(i.voucherCredit),subtotal,taxable,cgst,sgst,gstSlabs,
   gstRateLabel:String(Math.round(gstRate*100)/100),round,total,paid,
-  balance:Math.max(0,round2(total-paid)),breakdown,goldRate};
+  balance:Math.max(0,round2(total-paid)),breakdown,goldRate,dueDate:i.dueDate||""};
 }
 async function ensureInvoiceItems(inv){
  if(!inv||!LIVE||(inv.items&&inv.items.length)||!isUuid(inv.id))return inv;
@@ -588,10 +783,11 @@ function invoiceSheetHTML(i){
  <div class="inv-box"><h4>Invoice Details</h4>
  <p>Place of Supply: <b>Bihar (10)</b></p>
  <p>Payment Mode: <b>${esc(modeText)}</b></p>
- ${m.goldRate?`<p>Gold Rate (22K): <b>${inr(m.goldRate)} / g</b></p>`:""}</div></div>
- <table class="inv-table"><colgroup><col style="width:17%"><col style="width:11%"><col style="width:13%"><col style="width:11%"><col style="width:10%"><col style="width:10%"><col style="width:12%"><col style="width:16%"></colgroup>
+ ${m.goldRate?`<p>Gold Rate (22K): <b>${inr(m.goldRate)} / g</b></p>`:""}
+ ${m.dueDate&&m.balance>0?`<p>Khata Due Date: <b>${esc(fmtDateIST(m.dueDate))}</b></p>`:""}</div></div>
+ <div class="inv-table-wrap"><table class="inv-table"><colgroup><col style="width:17%"><col style="width:11%"><col style="width:13%"><col style="width:11%"><col style="width:10%"><col style="width:10%"><col style="width:12%"><col style="width:16%"></colgroup>
  <thead><tr><th>Item</th><th>Purity</th><th class="r">Gross / Net Wt.</th><th class="r">Rate / g</th><th class="r">Making</th><th class="r">Wastage</th><th>HUID</th><th class="r">Amount</th></tr></thead>
- <tbody>${rows||'<tr><td colspan="8" style="text-align:center;padding:18px">Item details are loading or not recorded for this bill. Please ask the shop for a reprint.</td></tr>'}</tbody></table>
+ <tbody>${rows||'<tr><td colspan="8" style="text-align:center;padding:18px">Item details are loading or not recorded for this bill. Please ask the shop for a reprint.</td></tr>'}</tbody></table></div>
  <div class="inv-lower"><div class="inv-left">
  <div class="inv-words"><small>Amount in Words</small><b>${esc(amountWords(m.total))}</b></div>
  <div class="inv-pay"><h4>Payment Details</h4>${payRows}
@@ -600,10 +796,12 @@ function invoiceSheetHTML(i){
  <div class="inv-totals">
  <div class="row"><span>Metal + Making + Wastage</span><b>${inr(m.subtotal)}</b></div>
  ${m.discount?`<div class="row"><span>Less: Discount</span><b class="neg">− ${inr(m.discount)}</b></div>`:""}
- ${m.exchange?`<div class="row"><span>Less: Old Gold Exchange${m.exchangeWeight?`<br>(${m.exchangeWeight.toFixed(3)} g @ ${inr(m.exchangeRate)}/g)`:""}</span><b class="neg">− ${inr(m.exchange)}</b></div>`:""}
+ ${m.exchange?`<div class="row"><span>Less: Old Gold Exchange${m.exchangeWeight?`<br>(${m.exchangeWeight.toFixed(3)} g @ ${inr(m.exchangeRate)}/g)`:""}${m.voucherCredit?`<br>(credit voucher ${inr(m.voucherCredit)} issued)`:""}</span><b class="neg">− ${inr(m.exchange)}</b></div>`:""}
+ ${m.voucherAmt?`<div class="row"><span>Less: Old Gold Voucher${m.voucherNo?`<br>(${esc(m.voucherNo)})`:""}</span><b class="neg">− ${inr(m.voucherAmt)}</b></div>`:""}
  <div class="row"><span>Taxable Value</span><b>${inr(m.taxable)}</b></div>
- <div class="row"><span>CGST @ ${m.gstRateLabel}%</span><b>${inr(m.cgst)}</b></div>
- <div class="row"><span>SGST @ ${m.gstRateLabel}%</span><b>${inr(m.sgst)}</b></div>
+ ${m.gstSlabs.length>1?m.gstSlabs.map(x=>`<div class="row"><span>CGST @ ${round2(x.gst/2)}% (GST ${x.gst}% on ${inr(x.taxable)})</span><b>${inr(x.cgst)}</b></div><div class="row"><span>SGST @ ${round2(x.gst/2)}% (GST ${x.gst}% on ${inr(x.taxable)})</span><b>${inr(x.sgst)}</b></div>`).join("")
+  :`<div class="row"><span>CGST @ ${m.gstRateLabel}%</span><b>${inr(m.cgst)}</b></div>
+ <div class="row"><span>SGST @ ${m.gstRateLabel}%</span><b>${inr(m.sgst)}</b></div>`}
  <div class="row"><span>Round Off</span><b>${inr(m.round)}</b></div>
  <div class="row grand"><span>Grand Total</span><b>${inr(m.total)}</b></div>
  </div></div>
@@ -660,11 +858,12 @@ async function downloadInvoicePDF(i,sheetEl){
 }
 function previewInvoice(i){
  if(!i)return;
+ if(i.draft&&!(i.items&&i.items.length)){toast("Add an item first — an empty draft has no invoice to preview.");return}
  document.querySelector(".inv-preview-overlay")?.remove();
  const ov=document.createElement("div");
  ov.className="inv-preview-overlay no-print";
  ov.innerHTML=`<div class="inv-wrap"><div class="inv-bar no-print">
- <div><b>Tax Invoice ${esc(i.no)}</b><span>Print on A4, or choose “Save as PDF” in the print dialog.</span></div>
+ <div><b>${i.draft?"Draft preview — not saved yet · ":"Tax Invoice "}${esc(i.no)}</b><span>${i.draft?"Save the bill to get the final tax invoice.":"Print on A4, or choose “Save as PDF” in the print dialog."}</span></div>
  <div class="inv-bar-btns"><button type="button" data-inv-download>Download PDF</button>
  <button type="button" data-inv-print>Print / Save as PDF</button>
  <button type="button" class="inv-close" data-inv-close>Close</button></div></div>
@@ -706,13 +905,14 @@ function brandBlock(){return `<a class="brand" href="#/" aria-label="${esc(SHOP.
 function myAccountLink(cls){return `<a class="${cls}" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, please send my account link.")}">Get My Account Link</a>`}
 function topbar(){return `<header class="topbar"><div class="topbar-inner">${brandBlock()}
 <nav class="nav"><a href="#collections">Collections</a><a href="#rates">Today's Rate</a><a href="#scheme">Gold Scheme</a>${myAccountLink("")}<a href="#visit">Visit Us</a><a class="btn gold admin-login-btn" href="#/admin">Admin Login</a></nav><a class="profile-login" href="#/admin" aria-label="Shop owner login"><span class="profile-ic">${icon("customers")}</span><span class="profile-label">Login</span></a></div>
+<nav class="mobile-nav" aria-label="Shop sections"><a href="#rates">Today's Rate</a><a href="#collections">Collections</a><a href="#scheme">Gold Scheme</a><a href="#visit">Visit Us</a><a target="_blank" rel="noopener" href="${esc(waLink(SHOP.whatsapp,"Namaste, please send my account link."))}">My Account</a></nav>
 <div class="ticker"><div class="ticker-track"><div class="ticker-set">${tickerItems()}</div><div class="ticker-set" aria-hidden="true">${tickerItems()}</div></div></div></header>`}
 function tickerItems(){const r=db.rates;const v=x=>x>0?inr(x)+"/g":(ratesLoading?"Loading rate…":"Ask at shop");return `<span>Gold 24K <b>${v(r.k24)}</b></span><span>Gold 22K <b>${v(r.k22)}</b></span><span>Gold 18K <b>${v(r.k18)}</b></span><span>Silver <b>${v(r.silver)}</b></span><span>Updated <b>${esc(r.k22>0?r.updated:"loading…")}</b></span>${r.source?`<span>Source <b>${esc(r.source)}</b></span>`:""}<span>BIS Hallmarked · HUID</span><span>Old gold exchange</span><span>WhatsApp <b>${SHOP.whatsapp}</b></span>`}
 function footer(){return `<footer class="footer"><div class="footer-grid">
 <div class="footer-brand"><img class="footer-logo" src="assets/logo-full.png?v=20261230q" alt="${esc(SHOP.name)}, Ladniya Madhubani">
 <p>BIS hallmarked gold and silver jewellery, wedding and daily-use bartan and gold savings scheme with transparent billing at today's rate.</p></div>
 <div class="footer-links"><h3>Collections</h3><a href="#collections" data-coll-link="gold">Bridal Gold</a><a href="#collections" data-coll-link="gold">Daily Gold</a><a href="#collections" data-coll-link="silver">Silver Collection</a><a href="#collections" data-coll-link="bartan">Bartan Collection</a><a href="#scheme">Gold Scheme</a></div>
-<div class="footer-contact"><h3>Contact</h3><p>${esc(SHOP.address)}<br>WhatsApp: <a href="https://wa.me/91${SHOP.whatsapp}" target="_blank" rel="noopener">${SHOP.whatsapp}</a><br>Mobile: <a href="tel:+91${SHOP.mobile2}">${SHOP.mobile2}</a></p>
+<div class="footer-contact"><h3>Contact</h3><p>${esc(SHOP.address)}<br>WhatsApp: <a href="https://wa.me/91${esc(phone10(SHOP.whatsapp))}" target="_blank" rel="noopener">${esc(SHOP.whatsapp)}</a><br>Mobile: <a href="tel:+91${esc(phone10(SHOP.mobile2))}">${esc(SHOP.mobile2)}</a></p>
 <p class="footer-timing">${esc(SHOP.timing)}<br>GSTIN: ${esc(SHOP.gstin)}</p></div>
 </div><div class="footer-bottom">© 2026 ${esc(SHOP.name)}. All rights reserved.</div></footer>`}
 
@@ -752,7 +952,7 @@ function renderHome(){
 
  <section class="section" id="collections" style="padding-top:10px"><div class="wrap">
  <div class="section-head" data-reveal><p class="eyebrow">Our collections</p><h2>Designs for every occasion</h2><p>Indicative metal value at today's rate, before making charges and GST. Visit the shop or ask on WhatsApp for exact weight and final price.</p></div>
- <div class="chips" id="collChips">${[["all","All"],["gold","Gold"],["silver","Silver"],["bartan","Bartan"]].map((c,i)=>`<button class="chip ${i===0?"active":""}" data-cat="${c[0]}">${c[1]}</button>`).join("")}</div>
+ <div class="chips" id="collChips">${[["all","All"],["gold","Gold"],["silver","Silver"],["bartan","Bartan"]].map((c,i)=>`<button type="button" class="chip ${i===0?"active":""}" data-cat="${c[0]}" aria-pressed="${i===0?"true":"false"}">${c[1]}</button>`).join("")}</div>
  <div class="product-grid" id="productGrid">
   ${products.map((p,i)=>`<article class="product" data-cat="${p[1]}"><div class="art ${art[i][0]}">${p[1]==="gold"?'<span class="bis-badge">BIS</span>':""}${art[i][1]}</div>
   <div class="body"><h3>${p[0]}</h3><div class="muted small">${p[2]}</div>
@@ -769,7 +969,8 @@ function renderHome(){
  <ul class="checklist"><li><strong>11 + 1 scheme:</strong> pay 11 monthly instalments, the shop adds 75% of your first instalment</li><li>Start with a small monthly amount</li><li>Every instalment recorded in your khata</li><li>Private link to see paid months anytime</li><li>WhatsApp reminder on request before due date</li></ul>
  <a class="btn gold" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, I want to join the gold savings scheme.")}">Join on WhatsApp</a></div>
  <div class="calc-box"><h3 style="margin-top:0">Scheme Calculator</h3>
- <div class="field"><label>Monthly Amount (₹)</label><input id="schemeAmt" type="number" value="5000" min="500" step="500"></div>
+ <div class="field"><label>Monthly Amount (₹)</label><input id="schemeAmt" type="number" value="5000" min="500" max="100000" step="500"></div>
+ <p class="muted small" id="schemeClampNote" style="display:none;margin:6px 0 0">Monthly amount is kept between ₹500 and ₹1,00,000 in this calculator.</p>
  <div class="field" style="margin-top:12px"><label>Scheme</label><input value="11 + 1 (shop adds 75% of 1st instalment)" disabled></div><input id="schemeMonths" type="hidden" value="11">
  <p class="out" style="margin:16px 0 0">You pay 11 instalments: <b id="schemeTotal">${inr(55000)}</b><br><span class="muted">Shop adds 75% of your first instalment (<span id="schemeBonus">${inr(3750)}</span>) — total value <b id="schemeValue">${inr(58750)}</b>, approx. <span id="schemeGrams">${r.k22? (58750/r.k22).toFixed(2):"—"}</span> g gold at today's 22K rate.</span></p></div>
  </div></div></section>
@@ -806,16 +1007,18 @@ function renderHome(){
  <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
  <a class="btn gold" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(SHOP.name+", Jaynagar Road, Ladniya, Madhubani, Bihar 847232")}">Get Directions</a>
  <a class="btn wa" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, I am planning to visit the shop. Please share today's timing.")}">WhatsApp Us</a>
- <a class="btn" href="tel:+91${SHOP.mobile2}">Call the Shop</a></div></div>
+ <a class="btn" href="tel:+91${esc(phone10(SHOP.mobile2))}">Call the Shop</a></div></div>
  </div></div></section>
  </main>`+footer();
  initMotion();
  $$("#collChips .chip").forEach(ch=>ch.onclick=()=>{
-  $$("#collChips .chip").forEach(x=>x.classList.remove("active"));ch.classList.add("active");
+  $$("#collChips .chip").forEach(x=>{x.classList.remove("active");x.setAttribute("aria-pressed","false")});ch.classList.add("active");ch.setAttribute("aria-pressed","true");
   $$("#productGrid .product").forEach(p=>p.style.display=(ch.dataset.cat==="all"||p.dataset.cat===ch.dataset.cat)?"":"none")});
  $$("[data-coll-link]").forEach(a=>a.addEventListener("click",()=>{const cat=a.dataset.collLink;
   setTimeout(()=>{const ch=document.querySelector(`#collChips .chip[data-cat="${cat}"]`);if(ch)ch.click()},60)}));
- const calcScheme=()=>{const a=Math.min(100000,Math.max(0,Number($("#schemeAmt").value)||0));
+ const calcScheme=()=>{const raw=fin($("#schemeAmt").value);
+  const a=Math.min(100000,Math.max(500,raw||500));
+  const note=$("#schemeClampNote");if(note)note.style.display=(raw>0&&(raw<500||raw>100000))?"":"none";
   $("#schemeTotal").textContent=inr(a*11);
   const sv=$("#schemeValue");if(sv)sv.textContent=inr(a*11+a*0.75);
  const sb=$("#schemeBonus");if(sb)sb.textContent=inr(a*0.75);
@@ -849,11 +1052,11 @@ function customerPage(c,balance,totalPurchases,totalPaid,inv,pays,girvi,schemes,
  <div class="card cust-sec"><h2>Gold scheme</h2>${schemes.length?schemes.map(g=>`<div class="tl-row"><div class="grow"><b>${inr(g.monthly)}/month</b><span>${g.paidMonths}/${g.totalMonths} paid · Next ${esc(g.nextDue?fmtDateIST(g.nextDue):"-")}</span></div><span class="badge ok">${esc(statusLabel(g.status))}</span></div>`).join(""):'<p class="muted">No gold scheme yet.</p>'}</div>
  </div>
  <div class="cust-actions"><a class="btn whatsapp" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, I am "+c.name+". I want to ask about my account balance.")}">WhatsApp the Shop</a>
- <a class="btn navy" href="tel:+91${SHOP.whatsapp}">Call the Shop</a></div>
+ <a class="btn navy" href="tel:+91${esc(phone10(SHOP.whatsapp))}">Call the Shop</a></div>
  <p class="muted small" style="text-align:center;margin-top:16px">This private link is only for you — please do not share it with anyone. It works without any password, and the shop can reset it anytime if your phone is lost.</p>
  </main></div>`+footer();
  enhanceTables();
- const cp=$("#copyCustUrl");if(cp)cp.onclick=async()=>{await navigator.clipboard.writeText(location.href);toast("Account link copied")};
+ const cp=$("#copyCustUrl");if(cp)cp.onclick=()=>copyText(location.href,"Account link copied");
 }
 function customerInvoicePage(c,i,tokenValue){
  $("#app").innerHTML=`<main class="inv-page"><div class="inv-wrap">
@@ -951,9 +1154,9 @@ async function renderCustomerLive(tokenValue,invoiceNo){
  }catch(e){customerLinkError(tokenValue,`account not found · code length ${String(tokenValue||"").length} · server ${e.status||"error"}`)}
 }
 
-function eyeBtn(){return `<button type="button" class="eye-btn" aria-label="Show password" title="Show password"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></button>`}
-function loginHead(title,sub){return `${brandBlock()}<div class="login-orn"><span></span><i></i><span></span></div><h1>${title}</h1><p class="login-sub">${sub}</p>`}
-function bindEyes(scope){(scope||document).querySelectorAll('.eye-btn').forEach(b=>b.onclick=()=>{const i=b.parentElement.querySelector('input');const show=i.type==='password';i.type=show?'text':'password';b.setAttribute('aria-label',show?'Hide password':'Show password');b.classList.toggle('on',show);i.focus()})}
+function eyeBtn(){return `<button type="button" class="eye-btn" aria-label="Show password" aria-pressed="false" title="Show password"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></button>`}
+function loginHead(title,sub){return `${brandBlock()}<div class="login-orn"><span></span><i></i><span></span></div><h1>${esc(title)}</h1><p class="login-sub">${esc(sub)}</p>`}
+function bindEyes(scope){(scope||document).querySelectorAll('.eye-btn').forEach(b=>b.onclick=()=>{const i=b.parentElement.querySelector('input');const show=i.type==='password';i.type=show?'text':'password';b.setAttribute('aria-label',show?'Hide password':'Show password');b.setAttribute('aria-pressed',show?'true':'false');b.title=show?'Hide password':'Show password';b.classList.toggle('on',show);i.focus()})}
 // ---- Password recovery (Supabase email link) ----
 // The reset email returns to the site root with the tokens in the hash:
 // #access_token=...&refresh_token=...&expires_in=3600&type=recovery
@@ -977,7 +1180,7 @@ function captureRecovery(){
 }
 function renderRecovery(){
  if(recoveryError||!recoveryTokens){
-  $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="forgotForm">${loginHead("Reset link expired",esc(recoveryError||"This reset link is invalid or has expired."))}
+  $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="forgotForm">${loginHead("Reset link expired",recoveryError||"This reset link is invalid or has expired.")}
   ${notice?`<div class="notice ${noticeKind}">${esc(notice)}</div>`:""}
   <div class="field"><label>Email</label><div class="input-wrap"><span class="input-ic">${icon("mail")}</span><input name="email" type="email" required autocomplete="email" placeholder="Enter shop email"></div></div>
   <div class="actions"><button class="btn gold login-btn">Send New Reset Link</button></div><a class="login-back" href="#/admin" id="backLogin">← Back to Login</a><div class="hidden"></div></form></main>`;
@@ -985,14 +1188,14 @@ function renderRecovery(){
  }
  $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="recoveryForm">${loginHead("Set new password","Choose a new password for the shop admin login. You will be logged in straight after saving.")}
  ${notice?`<div class="notice ${noticeKind}">${esc(notice)}</div>`:""}
- <div class="field"><label>New Password</label><div class="input-wrap pass-wrap"><span class="input-ic">${icon("lock")}</span><input name="pass" type="password" required minlength="6" autocomplete="new-password" placeholder="New password">${eyeBtn()}</div></div>
- <div class="field"><label>Confirm New Password</label><div class="input-wrap pass-wrap"><span class="input-ic">${icon("lock")}</span><input name="pass2" type="password" required minlength="6" autocomplete="new-password" placeholder="Confirm password">${eyeBtn()}</div></div>
- <p class="muted" style="font-size:13px">At least 6 characters. Keep it private — anyone with this password can open billing and khata.</p>
+ <div class="field"><label>New Password</label><div class="input-wrap pass-wrap"><span class="input-ic">${icon("lock")}</span><input name="pass" type="password" required minlength="10" autocomplete="new-password" placeholder="New password">${eyeBtn()}</div></div>
+ <div class="field"><label>Confirm New Password</label><div class="input-wrap pass-wrap"><span class="input-ic">${icon("lock")}</span><input name="pass2" type="password" required minlength="10" autocomplete="new-password" placeholder="Confirm password">${eyeBtn()}</div></div>
+ <p class="muted" style="font-size:13px">At least 10 characters. Keep it private — anyone with this password can open billing and khata.</p>
  <div class="actions"><button class="btn gold login-btn">Save Password &amp; Login</button></div><a class="login-back" href="#/admin" id="cancelRecovery">← Back to Login</a><div class="hidden"></div></form></main>`;
  bindEyes($("#recoveryForm"));$("#cancelRecovery").onclick=()=>{recoveryTokens=null;notice="";noticeKind="error";renderAdmin()};
- $("#recoveryForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
+ $("#recoveryForm").onsubmit=async e=>{e.preventDefault();if(!beginSubmit(e.target))return;const f=new FormData(e.target);
   const pass=String(f.get("pass")||""),pass2=String(f.get("pass2")||"");
-  if(pass.length<6){notice="Password must be at least 6 characters.";noticeKind="error";renderRecovery();return}
+  if(pass.length<10){notice="Password must be at least 10 characters.";noticeKind="error";renderRecovery();return}
   if(pass!==pass2){notice="Both passwords do not match. Please type again.";noticeKind="error";renderRecovery();return}
   const btn=e.target.querySelector("button");btn.disabled=true;btn.textContent="Saving…";
   try{
@@ -1018,9 +1221,9 @@ async function sendPasswordReset(email){
 }
 function bindForgotForm(){
  const back=$("#backLogin");if(back)back.onclick=()=>{recoveryError="";notice="";noticeKind="error";renderAdmin()};
- $("#forgotForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
+ $("#forgotForm").onsubmit=async e=>{e.preventDefault();if(!beginSubmit(e.target))return;const f=new FormData(e.target);
   const rawId=String(f.get("email")||"").trim();const email=loginEmailFor(rawId);
-  if(!email){notice="Enter the shop mobile number or login email to get the reset link.";noticeKind="error";renderForgot(rawId);return}
+  if(!email){notice="This mobile / email is not registered for shop login. Enter the shop mobile number or login email to get the reset link.";noticeKind="error";renderForgot(rawId);return}
   const btn=e.target.querySelector("button");btn.disabled=true;btn.textContent="Sending…";
   try{
    await sendPasswordReset(email);
@@ -1038,6 +1241,10 @@ function renderForgot(prefill){
  bindForgotForm();
 }
 const TABS=[["dashboard","Dashboard"],["billing","Billing"],["stock","Stock & Tags"],["customers","Customers / Khata"],["alerts","Alerts & WhatsApp"],["girvi","Girvi"],["scheme","Gold Scheme"],["karigar","Karigar"],["orders","Orders / Repair"],["cashbook","Cash Book"],["reports","Reports"],["portfolio","Portfolio Manager"],["settings","Settings"]];
+// Reports (backup/exports/audit) and Settings are owner-only in the UI
+// too, not just disabled buttons inside them.
+const OWNER_TABS=["reports","settings"];
+const visibleTabs=()=>TABS.filter(t=>!OWNER_TABS.includes(t[0])||(session&&session.role==="owner"));
 // ---- Premium dashboard loading skeleton ----
 // Shown while a stored session is restored / shop data loads on refresh,
 // instead of a lone "Loading…" pill on the navy login background. It mirrors
@@ -1064,8 +1271,8 @@ function adminSkeletonContent(){
  </div>`;
 }
 function adminLoadingHTML(){
- const nav=TABS.map(t=>`<div class="sk-nav-item ${t[0]==="dashboard"?"active":""}"><span class="ic">${icon(t[0])}</span>${t[1]}</div>`).join("");
- const mobile=TABS.map(t=>`<span class="sk-tab ${t[0]==="dashboard"?"active":""}">${t[1]}</span>`).join("");
+ const nav=visibleTabs().map(t=>`<div class="sk-nav-item ${t[0]==="dashboard"?"active":""}"><span class="ic">${icon(t[0])}</span>${t[1]}</div>`).join("");
+ const mobile=visibleTabs().map(t=>`<span class="sk-tab ${t[0]==="dashboard"?"active":""}">${t[1]}</span>`).join("");
  return `<div role="status" aria-label="Loading dashboard" aria-busy="true">
  <div class="mobile-tabs sk-mobile-tabs" aria-hidden="true">${mobile}</div>
  <div class="admin-shell"><aside class="sidebar sk-sidebar" aria-hidden="true">${brandBlock()}
@@ -1093,7 +1300,14 @@ async function startAdminLoad(restore){
   await Promise.race([loadAdminData(),new Promise((_,rej)=>setTimeout(()=>{const e=new Error("Dashboard is taking too long to load. Check the internet connection and tap Retry.");e.code="timeout";rej(e)},30000))]);
   if(adminLoadWarnings.length){notice="Dashboard opened, but these sections could not load: "+adminLoadWarnings.join(", ")+". Bills and khata are safe — refresh after a minute.";noticeKind="error"}
  }catch(e){
-  if(session&&(e.code==="timeout"||e.code==="network"||adminLoaded===false&&window.KJ_API.session())){
+  if(e&&e.status===401&&await forceRefreshSession()){
+   try{
+    const prof=await window.KJ_API.myProfile();
+    if(prof){session={name:prof.full_name,role:prof.role};await loadAdminData();e=null}
+   }catch(e2){e=e2}
+  }
+  if(!e){/* recovered after refresh */}
+  else if(session&&(e.code==="timeout"||e.code==="network"||adminLoaded===false&&window.KJ_API.session())){
    // Logged in but data did not load: keep session, offer Retry.
    adminLoadError=e.message||"Shop data could not be loaded.";
   }else{
@@ -1118,8 +1332,10 @@ function renderAdmin(){
   if(!authMeta||fullLoginExpired()){
    expireStoredSession(fullLoginExpired()?`${FULL_LOGIN_HOURS} hours complete — please login again with your mobile / email and password.`:"For safety, please login with your mobile / email and password.");
   }else if(quickUnlockAvailable()&&(authMeta.locked||idleTooLong())){
-   if(session){session=null;adminLoaded=false;authMeta.locked=true;lsSet("kj_auth_meta",authMeta)}
+   if(session){session=null;clearDbMemory();authMeta.locked=true;lsSet("kj_auth_meta",authMeta)}
    renderPasscode();return;
+  }else if(idleTooLong()){
+   expireStoredSession("Locked after inactivity. Please login with your mobile / email and password.");
   }
  }
  if(LIVE&&session&&!adminLoaded&&adminLoadError&&!adminLoading){renderAdminLoadError();return}
@@ -1137,30 +1353,32 @@ function renderAdmin(){
   <p class="login-secure">${icon("shield")} Secure shop login · Only owner &amp; staff</p></form></main>`;
   bindEyes($("#loginForm"));const fl=$("#forgotLink");if(fl)fl.onclick=e=>{e.preventDefault();notice="";noticeKind="error";
    renderForgot(String(($("#loginForm [name=user]")||{}).value||"").trim())};
-  $("#loginForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
+  $("#loginForm").onsubmit=async e=>{e.preventDefault();if(!beginSubmit(e.target))return;const f=new FormData(e.target);
    if(LIVE){try{const email=loginEmailFor(f.get("user"));
-     if(!email)throw new Error("This mobile number is not registered for shop login. Use the shop mobile number or login email.");
+     if(!email)throw new Error("This mobile / email is not registered for shop login. Use the shop mobile number or login email.");
      await window.KJ_API.signIn(email,f.get("pass"));
      const prof=await window.KJ_API.myProfile();
      if(!prof){await window.KJ_API.signOut();throw new Error("This login has no shop profile. Ask the owner to add your role.")}
      session={name:prof.full_name,role:prof.role};markFullAuth();notice="";audit("login","admin",session.role);await startAdminLoad(false)}
     catch(err){if(session&&!adminLoaded)adminLoadError=err.message||"Shop data could not be loaded.";else{notice=err.message||"Login failed.";noticeKind="error"}renderAdmin()}return}
+   if(!DEMO){notice="Shop login is not available right now. Please check the internet connection and try again.";noticeKind="error";renderAdmin();return}
    const demoUser=["owner","staff"].includes(f.get("user"))?f.get("user"):(loginEmailFor(f.get("user"))?"owner":null);
    if(f.get("pass")!=="demo123"||!demoUser){notice="Wrong user ID or password.";renderAdmin();return}
    session={name:demoUser==="owner"?SHOP.owner:"Shop Staff",role:demoUser};sessionStorage.setItem("kj_session",JSON.stringify(session));markFullAuth();notice="";audit("login","admin",session.role);renderAdmin()};
   return;
  }
  const views={dashboard:viewDashboard,billing:viewBilling,stock:viewStock,customers:viewCustomers,girvi:()=>viewSimple("girvi"),scheme:()=>viewSimple("scheme"),karigar:()=>viewSimple("karigar"),orders:()=>viewSimple("orders"),alerts:viewAlerts,cashbook:viewCashbook,reports:viewReports,portfolio:viewPortfolio,settings:viewSettings};
- $("#app").innerHTML=`<div class="mobile-tabs">${TABS.map(t=>`<button data-tab="${t[0]}" class="${adminTab===t[0]?"active":""}">${t[1]}</button>`).join("")}<button id="logoutM">${passRec?"Lock":"Logout"}</button></div>
+ if(OWNER_TABS.includes(adminTab)&&session.role!=="owner")adminTab="dashboard";
+ $("#app").innerHTML=`<div class="mobile-tabs">${visibleTabs().map(t=>`<button data-tab="${t[0]}" class="${adminTab===t[0]?"active":""}">${t[1]}</button>`).join("")}<button id="logoutM">${passRec?"Lock":"Logout"}</button></div>
  <div class="admin-shell"><aside class="sidebar">${brandBlock()}
- <nav>${TABS.map(t=>`<button data-tab="${t[0]}" class="${adminTab===t[0]?"active":""}"><span class="ic">${icon(t[0])}</span>${t[1]}</button>`).join("")}</nav>
+ <nav>${visibleTabs().map(t=>`<button data-tab="${t[0]}" class="${adminTab===t[0]?"active":""}"><span class="ic">${icon(t[0])}</span>${t[1]}</button>`).join("")}</nav>
  <div class="side-rate"><small>Today's Gold Rate · 22K</small>
  <div class="r num">${db.rates.k22?inr(db.rates.k22)+" / g":"Not set"}</div><p>Silver ${db.rates.silver?inr(db.rates.silver)+" / g":"—"} · ${esc(db.rates.updated)}</p>
  <button class="btn gold small" onclick="location.hash='#/'">View Store Website</button>
  <button class="btn small" id="logout">${passRec?"Lock":"Logout"}</button>
  <div class="muted" style="font-size:12.5px;margin-top:8px;text-align:center">${esc(session.name)} · ${esc(session.role)}</div></div></aside>
  <main class="main">${notice?`<div class="notice ${notice.startsWith("Error")?"error":"success"}">${esc(notice)}</div>`:""}${passcodeBanner()}<div id="adminView"></div></main></div>`;
- $$("[data-tab]").forEach(b=>b.onclick=()=>{adminTab=b.dataset.tab;notice="";renderAdmin()});
+ $$("[data-tab]").forEach(b=>b.onclick=()=>{if(flushBillDraft)try{flushBillDraft()}catch(e){}adminTab=b.dataset.tab;notice="";renderAdmin()});
  const mt=document.querySelector(".mobile-tabs");if(mt&&window.innerWidth<=860){const act=mt.querySelector("button.active");if(act)mt.scrollLeft=Math.max(0,act.offsetLeft-(mt.clientWidth-act.clientWidth)/2)}
  const doLogout=()=>{if(passRec&&authMeta)lockNow();else fullLogout()};
  $("#logout").onclick=doLogout;const lm=$("#logoutM");if(lm)lm.onclick=doLogout;
@@ -1170,9 +1388,9 @@ function renderAdmin(){
   $("#adminView").innerHTML=`<div role="status" aria-label="Loading dashboard" aria-busy="true">${adminSkeletonContent()}</div>`;
   if(!adminLoading)startAdminLoad(false);
   return}
- views[adminTab]();enhanceTables($("#adminView"));
+ views[adminTab]();enhanceTables($("#adminView"));enhanceLabels($("#adminView"));
 }
-function head(title,sub,eyebrow,action){return `<div class="page-head"><div><p class="eyebrow">${esc(eyebrow||SHOP.shortName+" · Admin")}</p><h1>${title}</h1><p>${sub}</p></div>${action||""}</div>`}
+function head(title,sub,eyebrow,action){return `<div class="page-head"><div><p class="eyebrow">${esc(eyebrow||SHOP.shortName+" · Admin")}</p><h1>${esc(title)}</h1><p>${esc(sub)}</p></div>${action||""}</div>`}
 function viewDashboard(){
  const todayInv=db.invoices.filter(i=>i.date===today()&&!i.deleted);
  const outstanding=db.customers.filter(c=>!c.deleted).reduce((a,c)=>a+customerBalance(c.id),0);
@@ -1186,16 +1404,16 @@ function viewDashboard(){
  const paySplit=m=>todayPay.filter(x=>String(x.mode||"").toLowerCase().includes(m)).reduce((a,x)=>a+fin(x.amount),0);
  const maxAmt=Math.max(1,...days.map(d=>d.amt));
  const kpi=(label,val,sub)=>`<div class="kpi"><small>${label}</small><div class="v num">${val}</div><p>${sub}</p></div>`;
- $("#adminView").innerHTML=head("Good day, "+esc(session.name),"Sales, rates, stock, khata, girvi and scheme dues — the whole shop on one screen.","Admin · "+SHOP.shortName+", Ladniya",
+ $("#adminView").innerHTML=head("Good day, "+session.name,"Sales, rates, stock, khata, girvi and scheme dues — the whole shop on one screen.","Admin · "+SHOP.shortName+", Ladniya",
   `<button class="btn gold" onclick="document.querySelector('[data-tab=billing]').click()">+ New Bill</button>`)+
- ((low.length||ready.length)?`<div class="alert-banner"><strong>Attention today:</strong> ${low.length?low.length+" item(s) low on stock. ":""}${ready.length?ready.length+" repair/order(s) ready for delivery.":""} <button class="btn small" onclick="document.querySelector('[data-tab=alerts]').click()">Open Alerts &amp; WhatsApp</button></div>`:"")+`
+ ((low.length||ready.length||db.offlineQueue.length)?`<div class="alert-banner"><strong>Attention today:</strong> ${low.length?low.length+" item(s) low on stock. ":""}${ready.length?ready.length+" repair/order(s) ready for delivery. ":""}${db.offlineQueue.length?db.offlineQueue.length+" offline bill(s) waiting to sync — sync from Reports before logout.":""} <button class="btn small" onclick="document.querySelector('[data-tab=${db.offlineQueue.length?"reports":"alerts"}]').click()">Open ${db.offlineQueue.length?"Reports":"Alerts &amp; WhatsApp"}</button></div>`:"")+`
  <div class="kpis">
- ${kpi("Today's Sales",inr(todayInv.reduce((a,i)=>a+i.total,0)),todayInv.length+" bill(s) today")}
+ ${kpi("Today's Sales",inr(todayInv.reduce((a,i)=>a+i.total,0)),todayInv.length+" bill(s) today (latest "+LIM.pageSize+" bills loaded)")}
  ${kpi("Gold Rate 22K",db.rates.k22?inr(db.rates.k22):"Not set","per gram · Silver "+(db.rates.silver?inr(db.rates.silver)+"/g":"—"))}
- ${kpi("Stock Value",inr(stockVal),db.stock.filter(x=>!x.deleted).length+" tagged items · "+low.length+" low")}
- ${kpi("Khata Pending",inr(outstanding),db.customers.filter(c=>!c.deleted&&customerBalance(c.id)>0).length+" customers with balance")}
- ${kpi("Girvi Outstanding",inr(girviOut),db.girvi.filter(g=>!g.deleted&&g.status!=="released").length+" active loans")}
- ${kpi("Scheme Monthly Due",inr(schemeDue),db.schemes.filter(g=>!g.deleted&&g.status==="active").length+" active members")}
+ ${kpi("Stock Value (current)",inr(stockVal),db.stock.filter(x=>!x.deleted).length+" tagged items (latest "+LIM.pageSize+" loaded) · "+low.length+" low")}
+ ${kpi("Khata Pending (current)",inr(outstanding),db.customers.filter(c=>!c.deleted&&customerBalance(c.id)>0).length+" customers with balance (latest "+LIM.pageSize+" loaded)")}
+ ${kpi("Girvi Outstanding (current)",inr(girviOut),db.girvi.filter(g=>!g.deleted&&g.status!=="released").length+" active loans (latest "+LIM.pageSize+" loaded)")}
+ ${kpi("Scheme Monthly Due (current)",inr(schemeDue),db.schemes.filter(g=>!g.deleted&&g.status==="active").length+" active members (latest "+LIM.pageSize+" loaded)")}
  </div>
  <div class="card" style="margin-top:16px"><h3 style="margin-top:0">Today's collection</h3>
  <div class="rate-row"><span>Cash</span><b class="num">${inr(paySplit("cash"))}</b></div>
@@ -1207,7 +1425,7 @@ function viewDashboard(){
  <div class="bar-chart">${days.map(d=>`<div class="bar-col"><b class="num">${d.amt?inr(d.amt):""}</b><div class="bar ${d.today?"today":""}" style="height:${Math.max(4,Math.round(d.amt/maxAmt*110))}px"></div><span>${d.label}</span></div>`).join("")}</div></div>
  <div class="card"><h3 style="margin-top:0">Today's rates</h3>
  ${[["Gold 24K",db.rates.k24],["Gold 22K",db.rates.k22],["Gold 18K",db.rates.k18],["Silver",db.rates.silver]].map(x=>`<div class="rate-row"><span>${x[0]}</span><b class="num">${x[1]?inr(x[1])+" / g":"Not set"}</b></div>`).join("")}
- <div class="actions"><button class="btn gold" onclick="document.querySelector('[data-tab=settings]').click()">Update rates</button></div></div></div>
+ ${session.role==="owner"?`<div class="actions"><button class="btn gold" onclick="document.querySelector('[data-tab=settings]').click()">Update rates</button></div>`:""}</div></div>
  <h3>Recent bills</h3>${invoiceTable(db.invoices.filter(i=>!i.deleted).slice(-8).reverse())}`;
  bindInvoiceActions();
 }
@@ -1224,6 +1442,20 @@ function bindInvoiceActions(root=document){
   if(LIVE&&(!c||!c.token||String(i.id).startsWith("inv"))){toast("Bill is still saving — wait a moment, then send WhatsApp from Recent Bills");return}
   openWhatsAppInvoice(i,c)});
  $$("[data-delete-bill]",root).forEach(b=>b.onclick=()=>deleteBill(db.invoices.find(i=>i.id===b.dataset.deleteBill)));
+ $$("[data-restore-bill]",root).forEach(b=>b.onclick=async()=>{
+  if(!session||session.role!=="owner"){toast("Only the shop owner can restore a bill.");return}
+  if(!beginButton(b))return;
+  const inv=db.invoices.find(i=>String(i.id)===String(b.dataset.restoreBill));if(!inv){releaseButton(b);return}
+  if(!await confirmDialog("Restore bill "+inv.no+"?",
+   "The bill returns to billing history and the customer's private link. Stock and khata payments removed when it was deleted are not auto-restored — please check them after restoring.",
+   "Restore Bill")){releaseButton(b);return}
+  try{
+   if(LIVE)await window.KJ_API.restore("invoices",inv.id);
+   inv.deleted=false;audit("restore","invoice",inv.no,"deleted bill restored by owner");
+   if(LIVE)await refreshAdmin("Bill "+inv.no+" restored. Please check stock quantity and khata payment for this bill.");
+   else{notice="Bill "+inv.no+" restored. Please check stock quantity and khata payment for this bill.";save();renderAdmin()}
+  }catch(err){notice="Error: Bill could not be restored ("+err.message+").";renderAdmin()}
+ });
 }
 // ---- Delete bill (owner only): soft-delete + stock restore + khata reversal ----
 // The invoice row is never hard-deleted: deleted_at hides it from Recent
@@ -1325,57 +1557,262 @@ async function deleteBill(inv){
   save();renderAdmin();
  }finally{deletingBill=false}
 }
-async function pushInvoice(payload){
- const api=window.KJ_API,inv=payload.invoice;let custId=inv.customerId,customerToken=null;
- if(payload.newCustomer){
-  // Dedupe by mobile: reuse the existing customer row for this number.
-  const ph=phone10(payload.newCustomer.phone);
-  if(ph.length===10){
-   const existing=await api.list("customers",{select:"id,public_token,phone",phone:"eq."+ph,deleted_at:"is.null",limit:1}).catch(()=>null);
-   if(existing&&existing[0]){custId=existing[0].id;customerToken=existing[0].public_token;payload.newCustomer=null}
-  }
- }
- if(payload.newCustomer){
-  try{
-   const row=await api.insert("customers",{name:payload.newCustomer.name,phone:payload.newCustomer.phone||null,address:payload.newCustomer.address||null,public_token:payload.newCustomer.token});
-   custId=row.id;customerToken=row.public_token||payload.newCustomer.token;
-  }catch(err){
-   // Sync retry after a partial save: customer already exists with this
-   // token — reuse that row instead of failing forever on the unique key.
-   const rows=await api.list("customers",{select:"id,public_token",public_token:"eq."+payload.newCustomer.token,limit:1}).catch(()=>null);
-   if(!rows||!rows[0])throw err;
-   custId=rows[0].id;customerToken=rows[0].public_token;
-  }
- }
- let saved;
- try{saved=await api.insert("invoices",{invoice_no:inv.no,customer_id:custId,customer_name:inv.customerName,due_date:inv.dueDate||null,
-  customer_phone:inv.phone||null,customer_address:inv.address||null,taxable_amount:inv.taxable,cgst_amount:inv.cgst,
-  sgst_amount:inv.sgst,round_off:inv.round,grand_total:inv.total,amount_paid:inv.paid,payment_mode:inv.paymentMode,
-  status:"issued",client_offline_id:inv.offlineId,created_by:api.session()&&api.session().user?api.session().user.id:null})}
- catch(e){if(!/due_date|column|schema/i.test(e.message||""))throw e;
-  saved=await api.insert("invoices",{invoice_no:inv.no,customer_id:custId,customer_name:inv.customerName,
-  customer_phone:inv.phone||null,customer_address:inv.address||null,taxable_amount:inv.taxable,cgst_amount:inv.cgst,
-  sgst_amount:inv.sgst,round_off:inv.round,grand_total:inv.total,amount_paid:inv.paid,payment_mode:inv.paymentMode,
-  status:"issued",client_offline_id:inv.offlineId,created_by:api.session()&&api.session().user?api.session().user.id:null})}
- for(const r of inv.items){
-  const itemRow={invoice_id:saved.id,stock_item_id:r.stockId||null,description:r.description,
-   hsn:r.hsn,qty:r.qty,rate:Math.abs(r.rate),weight_grams:r.weight?Number(r.weight):null,purity:r.purity||null,
-   making_charge:r.making||0,making_percent:r.makingPct||0,wastage_percent:r.wastagePct||0,wastage_charge:r.wastage||0,hallmark_charge:r.hallmark||0,gst_percent:r.gst,amount:r.amount,huid:r.huid||null};
-  try{await api.insert("invoice_items",itemRow)}
-  catch(e){if(!/huid|making_percent|wastage|hallmark|column|schema/i.test(e.message||""))throw e;delete itemRow.huid;delete itemRow.making_percent;delete itemRow.wastage_percent;delete itemRow.wastage_charge;delete itemRow.hallmark_charge;await api.insert("invoice_items",itemRow)}
-  if(r.stockId){const st=db.stock.find(x=>x.id===r.stockId);if(st)await api.update("stock_items",r.stockId,{qty:st.qty})}
- }
- const bd=inv.paymentBreakdown||{};const parts=["cash","upi","card"].filter(k=>fin(bd[k])>0);
- if(parts.length){for(const k of parts)await api.insert("payments",{customer_id:custId,invoice_id:saved.id,amount:round2(bd[k]),mode:k,note:"Paid at billing ("+k+")",created_by:api.session()&&api.session().user?api.session().user.id:null})}
- else if(inv.paid>0)await api.insert("payments",{customer_id:custId,invoice_id:saved.id,amount:inv.paid,mode:inv.paymentMode,note:"Paid at billing",created_by:api.session()&&api.session().user?api.session().user.id:null});
- // voucher redemption / excess old-gold credit (best effort if tables exist)
- try{if(inv.voucherId)await api.update("old_gold_vouchers",inv.voucherId,{status:"redeemed",redeemed_invoice_id:saved.id});
-  if(fin(inv.voucherCredit)>0)await api.insert("old_gold_vouchers",{voucher_no:"OGV-"+inv.no,customer_id:custId,customer_name:inv.customerName,weight_grams:inv.exchangeWeight||null,rate:inv.exchangeRate||null,amount:round2(inv.voucherCredit),balance:round2(inv.voucherCredit),status:"active"}) }catch(e){}
- return {saved,customerId:custId,customerToken};
+// ---- Bill save: server RPC first, sequential fallback with rollback ----
+// Preferred path (when the adapter/SQL provides it): api.rpc("save_bill",
+// {payload}) runs ONE transaction server-side and assigns the invoice
+// number itself (never also burn next_invoice_no for the same bill;
+// invoice_no_preview is display-only). If the
+// RPC does not exist yet (404 / PGRST202 / signature mismatch = it never
+// ran), fall back to sequential inserts below. Any other RPC error is
+// thrown, never silently retried as sequential (could double-save).
+// Sequential fallback guarantees:
+//  - idempotency: client_offline_id already saved -> return that bill.
+//  - invoice_no 409 (two devices): renumber from server max + retry,
+//    NEVER count as done / drop the bill.
+//  - mid-save failure: rollback attempt (soft-delete invoice+payments,
+//    restore stock, revert voucher) and the error names the bill.
+//  - voucher: fresh fetch + ownership/status/balance check, balance
+//    decremented (redeemed only at zero), conditional update when the
+//    adapter supports updateWhere.
+//  - stock: aggregated per stock item, fresh server qty, conditional
+//    decrement when updateWhere is available.
+const rpcMissing=e=>!!e&&(e.status===404||/PGRST202|could not find the function|function .* does not exist/i.test(e.message||""));
+// RPC transport: prefer adapter api.rpc/api.updateWhere when present;
+// otherwise call PostgREST directly with the signed-in session token
+// (same headers/timeout discipline as the adapter). Without this the
+// save_bill RPC would never be reachable from the billing screen.
+async function kjRest(path,opts){
+ const sb=(typeof CFG!=="undefined"&&CFG.supabase)||{};
+ if(!sb.url||!sb.anonKey){const e=new Error("Supabase config missing");e.status=404;throw e}
+ const sess=window.KJ_API&&window.KJ_API.session?window.KJ_API.session():null;
+ const ctrl=typeof AbortController!=="undefined"?new AbortController():null;
+ const timer=ctrl?setTimeout(()=>ctrl.abort(),20000):null;
+ try{
+  const res=await fetch(sb.url+path,{...opts,
+   headers:{apikey:sb.anonKey,Authorization:"Bearer "+((sess&&sess.access_token)||sb.anonKey),
+    "Content-Type":"application/json",...((opts&&opts.headers)||{})},
+   signal:ctrl?ctrl.signal:undefined});
+  const text=await res.text();
+  let body=null;try{body=text?JSON.parse(text):null}catch(e){body=text}
+  if(!res.ok){const err=new Error((body&&(body.message||body.msg||body.error))||("Request failed ("+res.status+")"));
+   err.status=res.status;err.code=body&&body.code;throw err}
+  return body;
+ }catch(e){
+  if(e&&e.name==="AbortError"){const err=new Error("Server took too long to respond. Check the internet connection and tap Retry.");err.code="timeout";throw err}
+  throw e;
+ }finally{if(timer)clearTimeout(timer)}
 }
-const newBillRow=()=>({stockId:"",stockPrice:0,category:"gold",description:"",hsn:"7113",qty:1,rate:round2(db.rates.k22||0),gst:3,weight:"",purity:"22K",making:0,makingPct:0,wastagePct:0,hallmark:0,huid:"",committed:false,editing:false});
+async function rpcCall(name,args){
+ const api=window.KJ_API;
+ if(api&&typeof api.rpc==="function")return api.rpc(name,args);
+ return kjRest("/rest/v1/rpc/"+encodeURIComponent(name),
+  {method:"POST",body:JSON.stringify(args||{})});
+}
+async function updateWhereCall(table,id,patch,conditions){
+ const api=window.KJ_API;
+ if(api&&typeof api.updateWhere==="function")return api.updateWhere(table,id,patch,conditions);
+ const sb=(typeof CFG!=="undefined"&&CFG.supabase)||{};
+ if(!sb.url||!sb.anonKey)return api.update(table,id,patch); // no direct transport: plain update
+ const q=new URLSearchParams();q.set("id","eq."+id);
+ Object.keys(conditions||{}).forEach(k=>q.set(k,conditions[k]));
+ const rows=await kjRest("/rest/v1/"+encodeURIComponent(table)+"?"+q.toString(),
+  {method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify(patch)});
+ return Array.isArray(rows)?(rows[0]||null):rows;
+}
+const rpcAvailable=()=>!!(window.KJ_API&&(typeof window.KJ_API.rpc==="function"||
+ (typeof CFG!=="undefined"&&CFG.supabase&&CFG.supabase.url&&CFG.supabase.anonKey)));
+async function rpcPreviewInvoiceNo(){
+ if(!rpcAvailable())return null;
+ try{
+  const r=await rpcCall("invoice_no_preview",{});
+  const v=Array.isArray(r)?r[0]:r;
+  const no=typeof v==="string"||typeof v==="number"?v:(v&&(v.invoice_no||v.next_invoice_no||v.no));
+  if(no==null||no==="")return null;
+  const t=String(no);
+  return /^KJ-/.test(t)?t:"KJ-"+t.replace(/\D/g,"");
+ }catch(e){if(rpcMissing(e))return null;throw e}
+}
+async function serverMaxInvoiceSeq(api,above){
+ let max=above||0;
+ try{
+  const rows=await api.list("invoices",{select:"invoice_no",order:"created_at.desc",limit:LIM.pageSize});
+  (rows||[]).forEach(r=>{const n=parseInt(String(r.invoice_no).replace(/\D/g,""),10);if(n>max)max=n});
+ }catch(e){/* renumber still increments locally below */}
+ return max;
+}
+async function pushInvoice(payload){
+ const api=window.KJ_API,inv=payload.invoice;
+ if(rpcAvailable()){
+  try{
+   // save_bill allows negative lines only for discount/exchange; the
+   // voucher line keeps its description ("Old gold voucher (OGV-...)")
+   // so the printed invoice still shows the voucher row separately.
+   const rpcPayload={...payload,invoice:{...inv,
+    items:(inv.items||[]).map(x=>x.category==="voucher"?{...x,category:"exchange"}:x)}};
+   const r=await rpcCall("save_bill",{payload:rpcPayload});
+   const v=Array.isArray(r)?r[0]:r;
+   if(v&&(v.id||v.invoice_id||v.invoice_no)){
+    if(v.invoice_no)inv.no=v.invoice_no;
+    return {saved:{id:v.id||v.invoice_id,invoice_no:inv.no},
+     customerId:v.customer_id||inv.customerId,customerToken:v.customer_token||null,invoiceNo:inv.no,
+     viaRpc:true,renumbered:!!v.renumbered,alreadySaved:!!v.already_saved};
+   }
+   // RPC answered without a bill identity: do not guess, do not duplicate.
+   throw new Error("Server save_bill returned no bill details. Bill kept in offline queue for checking.");
+  }catch(e){if(!rpcMissing(e))throw e;/* RPC not deployed yet: sequential fallback */}
+ }
+ let custId=inv.customerId,customerToken=null;
+ const undo={invoiceId:null,paymentIds:[],stock:[],voucher:null,creditVoucherId:null};
+ const rollback=async()=>{
+  const problems=[];
+  for(const pid of undo.paymentIds){try{await api.softDelete("payments",pid)}catch(e){problems.push("payment "+pid)}}
+  if(undo.invoiceId){try{await api.softDelete("invoices",undo.invoiceId)}catch(e){problems.push("invoice "+inv.no)}}
+  for(const st of undo.stock){try{
+    const rows=await api.list("stock_items",{select:"id,qty",id:"eq."+st.stockId,limit:1});
+    if(rows&&rows[0])await api.update("stock_items",st.stockId,{qty:num(rows[0].qty)+st.qty});
+   }catch(e){problems.push("stock restore "+st.stockId)}}
+  if(undo.voucher){try{await api.update("old_gold_vouchers",undo.voucher.id,
+    {balance:undo.voucher.balance,status:undo.voucher.status,redeemed_invoice_id:undo.voucher.redeemed_invoice_id||null})}
+   catch(e){problems.push("voucher revert")}}
+  if(undo.creditVoucherId){try{await api.update("old_gold_vouchers",undo.creditVoucherId,{status:"cancelled",balance:0})}
+   catch(e){problems.push("credit voucher cancel")}}
+  return problems;
+ };
+ try{
+  if(payload.newCustomer){
+   const ph=phone10(payload.newCustomer.phone);
+   if(ph.length===10){
+    const existing=await api.list("customers",{select:"id,public_token,phone",phone:"eq."+ph,deleted_at:"is.null",limit:1}).catch(()=>null);
+    if(existing&&existing[0]){custId=existing[0].id;customerToken=existing[0].public_token;payload.newCustomer=null}
+   }
+  }
+  if(payload.newCustomer){
+   try{
+    const row=await api.insert("customers",{name:payload.newCustomer.name,phone:payload.newCustomer.phone||null,address:payload.newCustomer.address||null,public_token:payload.newCustomer.token});
+    custId=row.id;customerToken=row.public_token||payload.newCustomer.token;
+   }catch(err){
+    const rows=await api.list("customers",{select:"id,public_token",public_token:"eq."+payload.newCustomer.token,limit:1}).catch(()=>null);
+    if(!rows||!rows[0])throw err;
+    custId=rows[0].id;customerToken=rows[0].public_token;
+   }
+  }
+  // Idempotency: this exact draft (client_offline_id) may already be saved
+  // (double-click, sync retry after a timeout). Return it, never duplicate.
+  if(inv.offlineId){
+   const prior=await api.list("invoices",{select:"id,invoice_no,customer_id",client_offline_id:"eq."+inv.offlineId,limit:1}).catch(()=>null);
+   if(prior&&prior[0]){inv.no=prior[0].invoice_no;
+    return {saved:prior[0],customerId:prior[0].customer_id||custId,customerToken,invoiceNo:inv.no,alreadySaved:true}}
+  }
+  const invRow=()=>({invoice_no:inv.no,customer_id:custId,customer_name:inv.customerName,due_date:inv.dueDate||null,
+   customer_phone:inv.phone||null,customer_address:inv.address||null,taxable_amount:round2(inv.taxable),cgst_amount:round2(inv.cgst),
+   sgst_amount:round2(inv.sgst),round_off:round2(inv.round),grand_total:round2(inv.total),amount_paid:round2(inv.paid),payment_mode:inv.paymentMode,
+   status:"issued",client_offline_id:inv.offlineId,created_by:api.session()&&api.session().user?api.session().user.id:null});
+  let saved=null,renumbered=false;
+  for(let attempt=0;attempt<6&&!saved;attempt++){
+   try{saved=await api.insert("invoices",invRow())}
+   catch(e){
+    if(e.status===409||/duplicate|unique/i.test(e.message||"")){
+     // Which unique key? If our offline id exists, the bill IS saved.
+     const prior=inv.offlineId?await api.list("invoices",{select:"id,invoice_no,customer_id",client_offline_id:"eq."+inv.offlineId,limit:1}).catch(()=>null):null;
+     if(prior&&prior[0]){inv.no=prior[0].invoice_no;
+      return {saved:prior[0],customerId:prior[0].customer_id||custId,customerToken,invoiceNo:inv.no,alreadySaved:true}}
+     // Invoice-number collision (another device/stale tab): renumber from
+     // the server maximum and retry. The bill is never dropped.
+     const cur=parseInt(String(inv.no).replace(/\D/g,""),10)||1000;
+     const next=(await serverMaxInvoiceSeq(api,cur))+1;
+     inv.no="KJ-"+next;renumbered=true;continue;
+    }
+    if(!/due_date|column|schema/i.test(e.message||""))throw e;
+    const row=invRow();delete row.due_date;
+    try{saved=await api.insert("invoices",row)}
+    catch(e2){
+     if(e2.status===409||/duplicate|unique/i.test(e2.message||"")){
+      const cur=parseInt(String(inv.no).replace(/\D/g,""),10)||1000;
+      inv.no="KJ-"+((await serverMaxInvoiceSeq(api,cur))+1);renumbered=true;continue;
+     }
+     throw e2;
+    }
+   }
+  }
+  if(!saved)throw new Error("Invoice number kept colliding after retries. Bill kept in offline queue — sync again.");
+  undo.invoiceId=saved.id;
+  for(const r of inv.items){
+   const itemRow={invoice_id:saved.id,stock_item_id:r.stockId||null,description:r.description,
+    hsn:r.hsn,qty:r.qty,rate:Math.abs(round2(r.rate))||0.01,weight_grams:r.weight?round3(r.weight):null,purity:r.purity||null,
+    making_charge:round2(r.making||0),making_percent:round2(r.makingPct||0),wastage_percent:round2(r.wastagePct||0),wastage_charge:round2(r.wastage||0),hallmark_charge:round2(r.hallmark||0),gst_percent:r.gst,amount:round2(r.amount),huid:r.huid||null};
+   try{await api.insert("invoice_items",itemRow)}
+   catch(e){if(!/huid|making_percent|wastage|hallmark|column|schema/i.test(e.message||""))throw e;
+    delete itemRow.huid;delete itemRow.making_percent;delete itemRow.wastage_percent;delete itemRow.wastage_charge;delete itemRow.hallmark_charge;
+    await api.insert("invoice_items",itemRow)}
+  }
+  // Stock: aggregate duplicate rows first, then conditional decrement.
+  const needs=new Map();
+  inv.items.forEach(r=>{if(r.stockId&&fin(r.qty)>0)needs.set(r.stockId,(needs.get(r.stockId)||0)+fin(r.qty))});
+  for(const [stockId,qty] of needs){
+   const rows=await api.list("stock_items",{select:"id,qty,name",id:"eq."+stockId,limit:1});
+   if(!rows||!rows[0])throw new Error("Stock item not found on server. Bill "+inv.no+" was rolled back.");
+   const fresh=num(rows[0].qty);
+   if(fresh<qty)throw new Error("Only "+fresh+" left in stock for "+(rows[0].name||"item")+" but bill needs "+qty+". Bill "+inv.no+" was rolled back.");
+   const updated=await updateWhereCall("stock_items",stockId,{qty:fresh-qty},{qty:"eq."+fresh});
+   if(!updated)throw new Error("Stock changed on another device while saving. Bill "+inv.no+" was rolled back — please retry.");
+   undo.stock.push({stockId,qty});
+  }
+  const bd=inv.paymentBreakdown||{};const parts=["cash","upi","card"].filter(k=>fin(bd[k])>0);
+  if(parts.length){for(const k of parts){const p=await api.insert("payments",{customer_id:custId,invoice_id:saved.id,amount:round2(bd[k]),mode:k,note:"Paid at billing ("+k+")",created_by:api.session()&&api.session().user?api.session().user.id:null});undo.paymentIds.push(p.id)}}
+  else if(inv.paid>0){const p=await api.insert("payments",{customer_id:custId,invoice_id:saved.id,amount:round2(inv.paid),mode:inv.paymentMode,note:"Paid at billing",created_by:api.session()&&api.session().user?api.session().user.id:null});undo.paymentIds.push(p.id)}
+  // Voucher redemption: partial use decrements balance; redeemed only at 0.
+  if(inv.voucherId&&fin(inv.voucherAmt)>0){
+   const rows=await api.list("old_gold_vouchers",{select:"id,customer_id,balance,status,redeemed_invoice_id",id:"eq."+inv.voucherId,limit:1});
+   const v=rows&&rows[0];
+   if(!v)throw new Error("Old gold voucher not found. Bill "+inv.no+" was rolled back.");
+   if(v.customer_id&&String(v.customer_id)!==String(custId))
+    throw new Error("This voucher belongs to another customer. Bill "+inv.no+" was rolled back.");
+   if(v.status!=="active"||fin(v.balance)<fin(inv.voucherAmt)-0.009)
+    throw new Error("Voucher balance changed (now "+inr(v.balance)+", "+v.status+"). Bill "+inv.no+" was rolled back — please retry.");
+   const newBal=round2(fin(v.balance)-fin(inv.voucherAmt));
+   const patch={balance:newBal,status:newBal<=0?"redeemed":"active",redeemed_invoice_id:saved.id};
+   const updated=await updateWhereCall("old_gold_vouchers",inv.voucherId,patch,{balance:"eq."+v.balance,status:"eq.active"});
+   if(!updated||round2(updated.balance)!==newBal)
+    throw new Error("Voucher was used on another device while saving. Bill "+inv.no+" was rolled back — please retry.");
+   undo.voucher={id:inv.voucherId,balance:v.balance,status:v.status,redeemed_invoice_id:v.redeemed_invoice_id};
+  }
+  // Excess old-gold credit: issue voucher (idempotent by voucher_no).
+  if(fin(inv.voucherCredit)>0){
+   try{
+    const row=await api.insert("old_gold_vouchers",{voucher_no:"OGV-"+inv.no,customer_id:custId,customer_name:inv.customerName,weight_grams:inv.exchangeWeight?round3(inv.exchangeWeight):null,rate:inv.exchangeRate?round2(inv.exchangeRate):null,amount:round2(inv.voucherCredit),balance:round2(inv.voucherCredit),status:"active"});
+    undo.creditVoucherId=row&&row.id;
+   }catch(e){
+    if(e.status!==409&&!/duplicate|unique/i.test(e.message||""))throw e;
+    const rows=await api.list("old_gold_vouchers",{select:"id,balance,status",voucher_no:"eq.OGV-"+inv.no,limit:1}).catch(()=>null);
+    if(!rows||!rows[0])throw e;
+   }
+  }
+  return {saved,customerId:custId,customerToken,invoiceNo:inv.no,renumbered};
+ }catch(err){
+  if(undo.invoiceId||undo.stock.length||undo.voucher||undo.paymentIds.length){
+   const problems=await rollback();
+   err.message=(err.message||"Bill save failed.")+(problems.length
+    ?" Rollback could not finish for: "+problems.join(", ")+" — please check bill "+inv.no+" before retrying."
+    :" Partial bill was rolled back; nothing was charged.");
+  }
+  throw err;
+ }
+}
+// Making charges are PER LINE (whole row, not per piece), in both modes.
+// makingMode tracks how the line was entered: "pct" lines recompute making
+// whenever product value changes (weight/rate/qty/category/purity/stock);
+// "flat" lines keep the entered Rs amount and never silently rescale.
+const newBillRow=()=>({stockId:"",stockPrice:0,category:"gold",description:"",hsn:"7113",qty:1,rate:round2(db.rates.k22||0),gst:3,weight:"",purity:"22K",making:0,makingPct:0,makingMode:"pct",wastagePct:0,hallmark:0,huid:"",committed:false,editing:false});
 let billRows=[newBillRow()];
 let pendingWhatsApp=null;
+let savingBill=false,savingEstimate=false;
+let draftOfflineId=newUuid(); // idempotency key: one per bill draft, reset after save
+let billDraftSaveTimer=null,billDraftRestoredOnce=false;
+// Warn before closing/refreshing with an unsaved bill draft. The draft
+// is also autosaved (below) and restored on return to Billing.
+window.addEventListener("beforeunload",e=>{
+ if(billDraftDirty){e.preventDefault();e.returnValue=""}
+});
 function viewBilling(){
  const cust=db.customers.filter(c=>!c.deleted), stock=db.stock.filter(s=>!s.deleted&&s.qty>0);
  const rateFor=(cat,purity)=>round2(cat==="silver"?(db.rates.silver||0):cat==="gold"?(purity==="18K"?db.rates.k18:purity==="24K"?db.rates.k24:db.rates.k22)||0:0);
@@ -1396,18 +1833,27 @@ function viewBilling(){
  const itemAmount=r=>productValue(r)+(Number(r.making)||0)+wastageAmt(r)+(Number(r.hallmark)||0);
  const rowStarted=r=>!!(String(r.description||"").trim()||r.stockId||Number(r.weight)>0||Number(r.making)>0||(!isMetal(r)&&Number(r.rate)>0&&String(r.description||"").trim()));
  const activeRows=()=>billRows.filter(r=>r.committed||rowStarted(r));
- const rowValid=r=>String(r.description||"").trim()&&/^\d{4,8}$/.test(String(r.hsn))&&Number(r.qty)>0&&Number(r.qty)<=50&&(Number(r.rate)>0||r.stockPrice>0)&&(!isMetal(r)||(Number(r.weight)>0&&Number(r.weight)<=1000))&&(Number(r.making)||0)>=0&&(!r.huid||/^[A-Z0-9]{6}$/i.test(String(r.huid).trim()));
+ const recomputeMaking=r=>{if(r.makingMode!=="flat")r.making=round2(productValue(r)*(Number(r.makingPct)||0)/100)};
+ const rowValid=r=>String(r.description||"").trim()&&/^\d{4,8}$/.test(String(r.hsn))
+  &&Number.isInteger(Number(r.qty))&&Number(r.qty)>=1&&Number(r.qty)<=CAPS.qtyMax
+  &&(Number(r.rate)>0||r.stockPrice>0)
+  &&(!isMetal(r)||(Number(r.weight)>0&&Number(r.weight)<=CAPS.weightMax&&decPlaces(r.weight)<=3))
+  &&(Number(r.making)||0)>=0&&(Number(r.makingPct)||0)>=0&&(Number(r.makingPct)||0)<=CAPS.makingPctMax
+  &&(Number(r.wastagePct)||0)>=0&&(Number(r.wastagePct)||0)<=CAPS.wastagePctMax
+  &&(Number(r.hallmark)||0)>=0&&(Number(r.hallmark)||0)<=CAPS.hallmarkMax
+  &&GST_SLABS.includes(Number(r.gst))
+  &&(!r.huid||/^[A-Z0-9]{6}$/i.test(String(r.huid).trim()));
  const catLabel=r=>({gold:"Gold Jewellery",silver:"Silver",bartan:"Bartan",other:"Other"})[r.category]||r.category;
- const lineMeta=r=>isMetal(r)?`${r.qty||0} × ${r.weight||0}g · ${esc(r.purity||"")} · ${catLabel(r)}${Number(r.making)?` · making ${inr(r.making)}`:""}`:`${r.qty||0} × ${inr(r.rate)} · ${catLabel(r)}${Number(r.making)?` · making ${inr(r.making)}`:""}`;
+ const lineMeta=r=>isMetal(r)?`${esc(r.qty||0)} × ${esc(r.weight||0)}g · ${esc(r.purity||"")} · ${catLabel(r)}${Number(r.making)?` · making ${inr(r.making)}`:""}`:`${r.qty||0} × ${inr(r.rate)} · ${catLabel(r)}${Number(r.making)?` · making ${inr(r.making)}`:""}`;
  $("#adminView").innerHTML=head("New Jewellery Bill","Customer, product and payment in one clean flow — GST calculates automatically at today's live rate.","New Bill")+`
  <form id="billForm" novalidate><div class="billing-grid"><div class="bill-main">
  <section class="card bill-section"><div class="bill-sec-head"><span class="bill-step">1</span><div><h3>Customer details</h3><p>Select an existing customer, or enter name and mobile.</p></div></div>
  <div class="form bill-form">
  <div class="field span2"><label>Search Customer</label><input id="billCustSearch" type="search" placeholder="Search by name or mobile"></div>
- <div class="field span2"><label>Existing Customer</label><select id="billCustomer"><option value="">New / walk-in customer</option>${cust.map(c=>`<option value="${c.id}">${esc(c.name)} — ${esc(c.phone||"")}</option>`).join("")}</select></div>
+ <div class="field span2"><label>Existing Customer</label><select id="billCustomer"><option value="">New / walk-in customer</option>${cust.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} — ${esc(c.phone||"")}</option>`).join("")}</select></div>
  <div class="field"><label>Customer Name *</label><input id="billName" placeholder="Customer name" autocomplete="name"></div>
  <div class="field"><label>Mobile Number *</label><input id="billPhone" inputmode="tel" maxlength="13" placeholder="10-digit mobile" autocomplete="tel"></div>
- <div class="field"><label>Khata Due Date</label><input id="billDue" type="date"></div>
+ <div class="field"><label>Khata Due Date</label><input id="billDue" type="date" min="${today()}"></div>
  </div>
  <details class="bill-expand"><summary>Address <span>Optional</span></summary><div class="field" style="margin:10px 0 2px"><label>Address</label><input id="billAddress" placeholder="Village / town"></div></details>
  </section>
@@ -1417,7 +1863,7 @@ function viewBilling(){
  </section>
  <section class="card bill-section"><div class="bill-sec-head"><span class="bill-step">3</span><div><h3>Additional adjustments</h3><p>Open only when needed.</p></div></div>
  <div class="field" style="margin-bottom:10px"><label>Scan / type barcode or SKU</label><input id="billScan" placeholder="Scan tag, then press Enter"></div>
- <div class="field" style="margin-bottom:10px"><label>Old Gold Voucher (credit)</label><select id="billVoucher"><option value="">No voucher</option>${(db.vouchers||[]).filter(v=>v.status==="active"&&fin(v.balance)>0).map(v=>`<option value="${v.id}">${esc(v.no)} · ${esc(v.customerName||"")} · ${inr(v.balance)}</option>`).join("")}</select></div>
+ <div class="field" style="margin-bottom:10px"><label>Old Gold Voucher (credit)</label><select id="billVoucher"><option value="">Select customer first — vouchers are customer-wise</option></select></div>
  <details class="bill-expand" id="oldGoldBox"><summary>Old gold exchange <span>Optional</span><b id="oldGoldVal"></b></summary>
  <div class="form bill-form" style="margin-top:12px">
  <div class="field"><label>Old Gold Weight (g)</label><input id="oldWeight" type="number" min="0" step="0.001" value="0"></div>
@@ -1425,14 +1871,15 @@ function viewBilling(){
  <p class="muted small" style="margin:0">Exchange appears as a separate line on the bill.</p></details>
  <details class="bill-expand" id="discountBox"><summary>Discount <span>Optional</span><b id="discountVal"></b></summary>
  <div class="form bill-form" style="margin-top:12px">
- <div class="field"><label>Discount Amount (₹)</label><input id="billDiscount" type="number" min="0" step="0.01" value="0"></div></div>
+ <div class="field"><label>Discount Amount (₹)</label><input id="billDiscount" type="number" min="0" step="0.01" value="0"></div>
+ <div class="field"><label>Reason (required for 100% discount, owner only)</label><input id="discountReason" placeholder="e.g. Family / scheme settlement"></div></div>
  <p class="muted small" style="margin:0">GST recalculates automatically after discount.</p></details>
  <div class="bill-gst-note"><span>GST calculation</span><b>Automatic</b></div>
  </section>
  </div><aside class="bill-side">
  <div class="card bill-payment"><h3>Payment</h3>
  <div class="pay-modes" role="radiogroup" aria-label="Payment mode">
- ${[["cash","Cash"],["upi","UPI"],["card","Card"]].map(m=>`<button type="button" class="pay-mode${m[0]==="cash"?" active":""}" data-paymode="${m[0]}">${m[1]}</button>`).join("")}
+ ${[["cash","Cash"],["upi","UPI"],["card","Card"]].map(m=>`<button type="button" class="pay-mode${m[0]==="cash"?" active":""}" data-paymode="${m[0]}" aria-pressed="${m[0]==="cash"?"true":"false"}">${m[1]}</button>`).join("")}
  </div>
  <div class="field" style="margin:14px 0 0"><label>Paid Amount (₹)</label><input id="billPaidInput" type="number" min="0" step="0.01" value="0"></div>
  <div class="khata-row"><span>Remaining Khata balance</span><b id="khataBalance">₹0</b></div>
@@ -1457,7 +1904,10 @@ function viewBilling(){
  </div></div>
  </div>
  </aside></div></form>
- <h3>Recent Bills</h3>${invoiceTable(db.invoices.filter(i=>!i.deleted).slice(-10).reverse())}`;
+ <h3>Recent Bills</h3>${invoiceTable(db.invoices.filter(i=>!i.deleted).slice(-10).reverse())}
+ ${session&&session.role==="owner"&&db.invoices.some(i=>i.deleted)?`<h3>Deleted bills (owner restore)</h3><div class="table-wrap"><table><tr><th>Bill No</th><th>Date</th><th>Customer</th><th>Total</th><th>Action</th></tr>
+ ${db.invoices.filter(i=>i.deleted).slice(-LIM.pageSize).reverse().map(i=>`<tr><td>${esc(i.no)}</td><td>${esc(fmtDateIST(i.date))}</td><td>${esc(i.customerName)}</td><td>${inr(i.total)}</td><td><button class="btn small gold" data-restore-bill="${esc(i.id)}">Restore Bill</button></td></tr>`).join("")}</table></div>
+ <p class="muted small">Restoring brings the bill back to history and the customer link. Stock quantity and khata payments removed at delete time are not auto-restored — check stock and khata after restoring.</p>`:""}`;
  const rowsEl=$("#billRows");
  let payMode="cash";
  function purityOptions(r){
@@ -1478,20 +1928,20 @@ function viewBilling(){
   return `<div class="bill-item">
   <div class="bill-item-head"><strong>${r.committed?"Edit item":"New item"}</strong><span class="bill-item-amount" id="itemAmount${idx}">${inr(itemAmount(r))}</span>
   ${r.committed?`<button type="button" class="btn small gold" data-donerow="${idx}">✓ Done</button><button type="button" class="btn small danger" data-delrow="${idx}">Remove</button>`:""}</div>
-  <div class="field" style="margin-bottom:10px"><label>From Stock (optional)</label><select data-r="${idx}" data-k="stockId"><option value="">Manual item</option>${stock.map(s=>`<option value="${s.id}" ${r.stockId===s.id?"selected":""}>${esc(s.name)} (${s.qty} left)</option>`).join("")}</select></div>
+  <div class="field" style="margin-bottom:10px"><label>From Stock (optional)</label><select data-r="${idx}" data-k="stockId"><option value="">Manual item</option>${stock.map(s=>`<option value="${esc(s.id)}" ${r.stockId===s.id?"selected":""}>${esc(s.name)} (${s.qty} left)</option>`).join("")}</select></div>
   <div class="form bill-form bill-item-form">
   <div class="field"><label>Product Category</label><select data-r="${idx}" data-k="category">
    ${[["gold","Gold Jewellery"],["silver","Silver"],["bartan","Bartan"],["other","Other"]].map(c=>`<option value="${c[0]}" ${r.category===c[0]?"selected":""}>${c[1]}</option>`).join("")}</select></div>
   <div class="field span2"><label>Product Name *</label><input data-r="${idx}" data-k="description" value="${esc(r.description)}" placeholder="e.g. Gold necklace"></div>
-  <div class="field"><label>Quantity *</label><input data-r="${idx}" data-k="qty" type="number" step="0.001" min="0" value="${r.qty}"></div>
+  <div class="field"><label>Quantity *</label><input data-r="${idx}" data-k="qty" type="number" step="1" min="1" max="50" value="${esc(r.qty)}"></div>
   ${isMetal(r)?`<div class="field"><label>Weight (grams) *</label><input data-r="${idx}" data-k="weight" type="number" step="0.001" min="0" value="${esc(r.weight)}" placeholder="0.000"></div>
   <div class="field"><label>Purity</label><select data-r="${idx}" data-k="purity">${purityOptions(r).map(p=>`<option ${r.purity===p?"selected":""}>${p}</option>`).join("")}</select></div>
-  <div class="field"><label>${r.category==="gold"?"Gold":"Silver"} Rate / gram (₹) *</label><input data-r="${idx}" data-k="rate" type="number" step="0.01" min="0" value="${r.rate}"></div>`
-  :`<div class="field"><label>Price / piece (₹) *</label><input data-r="${idx}" data-k="rate" type="number" step="0.01" min="0" value="${r.rate}"></div>`}
-  <div class="field"><label>Making %</label><input data-r="${idx}" data-k="makingPct" type="number" step="0.01" min="0" value="${r.makingPct||0}"></div>
-  <div class="field"><label>Making Charges (₹)</label><input data-r="${idx}" data-k="making" type="number" step="0.01" min="0" value="${r.making||0}"></div>
-  <div class="field"><label>Wastage % (VA)</label><input data-r="${idx}" data-k="wastagePct" type="number" step="0.01" min="0" value="${r.wastagePct||0}"></div>
-  <div class="field"><label>Hallmark Charge (₹)</label><input data-r="${idx}" data-k="hallmark" type="number" step="0.01" min="0" value="${r.hallmark||0}"></div>
+  <div class="field"><label>${r.category==="gold"?"Gold":"Silver"} Rate / gram (₹) *</label><input data-r="${idx}" data-k="rate" type="number" step="0.01" min="0" value="${esc(r.rate)}"></div>`
+  :`<div class="field"><label>Price / piece (₹) *</label><input data-r="${idx}" data-k="rate" type="number" step="0.01" min="0" value="${esc(r.rate)}"></div>`}
+  <div class="field"><label>Making %</label><input data-r="${idx}" data-k="makingPct" type="number" step="0.01" min="0" value="${esc(r.makingPct||0)}"></div>
+  <div class="field"><label>Making Charges (₹)</label><input data-r="${idx}" data-k="making" type="number" step="0.01" min="0" value="${esc(r.making||0)}"></div>
+  <div class="field"><label>Wastage % (VA)</label><input data-r="${idx}" data-k="wastagePct" type="number" step="0.01" min="0" value="${esc(r.wastagePct||0)}"></div>
+  <div class="field"><label>Hallmark Charge (₹)</label><input data-r="${idx}" data-k="hallmark" type="number" step="0.01" min="0" value="${esc(r.hallmark||0)}"></div>
   </div>
   <div class="bill-item-foot">
   <label>HSN <input data-r="${idx}" data-k="hsn" value="${esc(r.hsn)}"></label>
@@ -1505,7 +1955,8 @@ function viewBilling(){
     r.stockId=inp.value;
     if(inp.value){const s=db.stock.find(x=>x.id===inp.value);
      const cat=s.category==="gold"?"gold":s.category==="silver"?"silver":s.category==="utensil"?"bartan":"other";
-     Object.assign(r,{category:cat,description:s.name,hsn:s.hsn||"7113",gst:s.gst,weight:s.weight||"",purity:s.purity||(cat==="gold"?"22K":cat==="silver"?"925 Silver":""),rate:rateFor(cat,s.purity)||round2(s.rate),stockPrice:Number(s.rate)||0,making:0,makingPct:s.makingPct||0,wastagePct:s.wastagePct||0,hallmark:0,huid:s.huid||""});
+     Object.assign(r,{category:cat,description:s.name,hsn:s.hsn||"7113",gst:s.gst,weight:s.weight||"",purity:s.purity||(cat==="gold"?"22K":cat==="silver"?"925 Silver":""),rate:rateFor(cat,s.purity)||round2(s.rate),stockPrice:Number(s.rate)||0,makingPct:s.makingPct||0,makingMode:"pct",wastagePct:s.wastagePct||0,hallmark:0,huid:s.huid||""});
+     recomputeMaking(r); // stock making % must be charged (same as scan path)
     }else r.stockPrice=0;
     drawRows();return;
    }
@@ -1516,13 +1967,18 @@ function viewBilling(){
     r.hsn=isMetal(r)?"7113":r.category==="bartan"?"7323":r.hsn;
     r.gst=isMetal(r)?3:18;
     r.rate=rateFor(r.category,r.purity);
+    recomputeMaking(r);
     drawRows();return;
    }
-   if(k==="purity"&&isMetal(r)){r.rate=rateFor(r.category,r.purity);drawRows();return}
+   if(k==="purity"&&isMetal(r)){r.rate=rateFor(r.category,r.purity);recomputeMaking(r);drawRows();return}
    if(["weight","rate"].includes(k))r.stockPrice=0;
-   if(k==="makingPct")r.making=round2(productValue(r)*(Number(r.makingPct)||0)/100);
-   if(k==="making"&&productValue(r)>0)r.makingPct=round2((Number(r.making)||0)/productValue(r)*100);
-   if(["weight","rate","qty"].includes(k)&&Number(r.makingPct)>0)r.making=round2(productValue(r)*Number(r.makingPct)/100);
+   if(k==="makingPct"){r.makingMode="pct";recomputeMaking(r);
+    const mk=rowsEl.querySelector(`[data-r="${inp.dataset.r}"][data-k="making"]`);if(mk)mk.value=r.making}
+   if(k==="making"){r.makingMode="flat";
+    if(productValue(r)>0)r.makingPct=round2((Number(r.making)||0)/productValue(r)*100);
+    const mp=rowsEl.querySelector(`[data-r="${inp.dataset.r}"][data-k="makingPct"]`);if(mp)mp.value=r.makingPct}
+   if(["weight","rate","qty"].includes(k)){recomputeMaking(r);
+    const mk=rowsEl.querySelector(`[data-r="${inp.dataset.r}"][data-k="making"]`);if(mk&&r.makingMode!=="flat")mk.value=r.making}
    const amtEl=$("#itemAmount"+inp.dataset.r),brEl=$("#itemBreak"+inp.dataset.r);
    if(amtEl)amtEl.textContent=inr(itemAmount(r));
    if(brEl)brEl.textContent=breakText(r);
@@ -1535,6 +1991,7 @@ function viewBilling(){
    r.editing=false;drawRows()});
   $$("[data-delrow]",rowsEl).forEach(b=>b.onclick=()=>{billRows.splice(+b.dataset.delrow,1);
    if(!billRows.some(x=>!x.committed))billRows.push(newBillRow());drawRows()});
+  enhanceLabels(rowsEl);
   summary();
  }
  function breakText(r){
@@ -1543,62 +2000,200 @@ function viewBilling(){
   if(isMetal(r))return `${r.qty||0} × ${r.weight||0}g × ${inr(r.rate)} = ${inr(productValue(r))}${extra}`;
   return `${r.qty||0} × ${inr(r.rate)} = ${inr(productValue(r))}${extra}`;
  }
+ // Split vs single payment is explicit state, not "split sum > 0":
+ // singlePaid remembers the single-mode amount, so entering a split and
+ // then clearing it restores the single amount instead of leaving a
+ // phantom paid value. Typing in Paid Amount switches back to single.
+ let singlePaid=0,splitActive=false;
+ const splitParts=()=>({cash:Number($("#payCash").value)||0,upi:Number($("#payUpi").value)||0,card:Number($("#payCard").value)||0});
  function paidNow(){
-  const cash=Number($("#payCash").value)||0,upi=Number($("#payUpi").value)||0,card=Number($("#payCard").value)||0;
-  const split=cash+upi+card;
+  const {cash,upi,card}=splitParts();
+  const split=round2(cash+upi+card);
   let paid;
-  if(split>0){paid=split;$("#billPaidInput").value=split;
-   $("#billMode").value=(cash&&!upi&&!card)?"cash":(upi&&!cash&&!card)?"upi":(card&&!cash&&!upi)?"card":"mixed";
-  }else{paid=Number($("#billPaidInput").value)||0;$("#billMode").value=paid>0?payMode:"credit"}
+  if(splitActive){paid=split;$("#billPaidInput").value=split;
+   $("#billMode").value=(cash&&!upi&&!card)?"cash":(upi&&!cash&&!card)?"upi":(card&&!cash&&!upi)?"card":split>0?"mixed":"credit";
+  }else{paid=round2(singlePaid);$("#billMode").value=paid>0?payMode:"credit"}
   $("#billPaid").value=paid;
   return paid;
  }
  function calc(){
-  let productTotal=0,makingTotal=0,wastageTotal=0,hallmarkTotal=0,taxFull=0;
+  // All money rounded to paise (2dp) at every step so printed rows,
+  // stored values and Grand Total always reconcile.
+  let productTotal=0,makingTotal=0,wastageTotal=0,hallmarkTotal=0;
+  const slabBase={};
   const items=activeRows().map(r=>{
-   const product=productValue(r),making=Number(r.making)||0,wastage=wastageAmt(r),hallmark=Number(r.hallmark)||0,amount=product+making+wastage+hallmark;
-   productTotal+=product;makingTotal+=making;wastageTotal+=wastage;hallmarkTotal+=hallmark;taxFull+=amount*(Number(r.gst)||0)/100;
-   return {stockId:r.stockId,category:r.category,description:r.description,hsn:r.hsn,qty:Number(r.qty),
-    rate:round2(r.rate),gst:Number(r.gst),weight:isMetal(r)?Number(r.weight)||0:0,purity:r.purity||"",making:round2(making),makingPct:Number(r.makingPct)||0,wastagePct:Number(r.wastagePct)||0,wastage:round2(wastage),hallmark:round2(hallmark),huid:String(r.huid||"").trim().toUpperCase(),amount:round2(amount)};
+   const product=round2(productValue(r)),making=round2(Number(r.making)||0),
+    wastage=wastageAmt(r),hallmark=round2(Number(r.hallmark)||0),
+    amount=round2(product+making+wastage+hallmark);
+   productTotal=round2(productTotal+product);makingTotal=round2(makingTotal+making);
+   wastageTotal=round2(wastageTotal+wastage);hallmarkTotal=round2(hallmarkTotal+hallmark);
+   slabBase[Number(r.gst)||0]=round2((slabBase[Number(r.gst)||0]||0)+amount);
+   // Invoice rate: stock piece-price items show the derived per-gram rate
+   // (piece price / weight) so weight x rate reconciles with the amount;
+   // weightless stock items show the piece price. Never the raw piece
+   // price labelled "per gram".
+   const qty=Number(r.qty)||0,weight=isMetal(r)?Number(r.weight)||0:0;
+   const rate=r.stockPrice>0?(weight>0?round2(r.stockPrice/weight):round2(r.stockPrice)):round2(r.rate);
+   return {stockId:r.stockId,category:r.category,description:r.description,hsn:r.hsn,qty,
+    rate,stockPrice:round2(r.stockPrice||0),gst:Number(r.gst),weight,purity:r.purity||"",
+    making,makingPct:Number(r.makingPct)||0,makingMode:r.makingMode||"pct",
+    wastagePct:Number(r.wastagePct)||0,wastage,hallmark,
+    huid:String(r.huid||"").trim().toUpperCase(),amount};
   });
-  const subtotal=productTotal+makingTotal+wastageTotal+hallmarkTotal;
-  const discount=Math.max(0,Number($("#billDiscount").value)||0);
-  const taxFactor=subtotal>0?Math.max(0,subtotal-discount)/subtotal:0;
-  const cgst=taxFull*taxFactor/2,sgst=taxFull*taxFactor/2;
-  const ow=Number($("#oldWeight").value)||0,orate=Number($("#oldRate").value)||0,exchange=ow*orate;
-  if(discount>0)items.push({stockId:"",category:"discount",description:"Discount",hsn:"7113",qty:1,rate:discount,gst:0,weight:0,purity:"",making:0,amount:-discount});
-  if(exchange>0)items.push({stockId:"",category:"exchange",description:"Old gold exchange",hsn:"7113",qty:ow,rate:orate,gst:0,weight:ow,purity:"",making:0,amount:-exchange});
-  const taxable=Math.max(0,subtotal-discount);
+  const subtotal=round2(productTotal+makingTotal+wastageTotal+hallmarkTotal);
+  const discountRaw=Number($("#billDiscount").value)||0; // negative kept: billErrors rejects it
+  const discount=round2(Math.max(0,discountRaw));
+  const taxable=round2(Math.max(0,subtotal-discount));
+  const taxFactor=subtotal>0?taxable/subtotal:0;
+  let gstTotal=0;const gstSlabs=[];
+  Object.keys(slabBase).forEach(g=>{const gst=Number(g);
+   const slabTaxable=round2(slabBase[g]*taxFactor);
+   const slabGst=round2(slabTaxable*gst/100);
+   gstTotal=round2(gstTotal+slabGst);
+   gstSlabs.push({gst,taxable:slabTaxable,cgst:round2(slabGst/2),sgst:round2(slabGst-round2(slabGst/2))})});
+  const cgst=round2(gstSlabs.reduce((a,x)=>a+x.cgst,0));
+  const sgst=round2(gstTotal-cgst);
+  const ow=Number($("#oldWeight").value)||0,orate=Number($("#oldRate").value)||0;
+  const exchangeFull=round2(ow*orate); // sign validated per-input in billErrors
+  const grossPayable=round2(taxable+gstTotal);
+  // Exchange above payable: cap applied exchange at payable, total Rs 0,
+  // excess becomes an old-gold credit voucher. Bill always saveable.
+  const exchange=round2(Math.min(Math.max(0,exchangeFull),grossPayable));
+  const voucherCredit=round2(Math.max(0,exchangeFull-grossPayable));
   const vSel=$("#billVoucher");const voucher=vSel?(db.vouchers||[]).find(v=>String(v.id)===vSel.value):null;
-  const voucherAmt=voucher?round2(Math.min(fin(voucher.balance),Math.max(0,taxable+cgst+sgst-exchange))):0;
-  const raw=taxable+cgst+sgst-exchange-voucherAmt,total=Math.round(raw);
-  const voucherCredit=exchange>taxable+cgst+sgst?round2(exchange-(taxable+cgst+sgst)):0;
-  return {items,productTotal,makingTotal,wastageTotal,hallmarkTotal,subtotal,discount,exchange,voucherId:voucher?voucher.id:"",voucherAmt,voucherCredit,exchangeWeight:ow,exchangeRate:orate,taxable,cgst,sgst,gstTotal:cgst+sgst,round:total-raw,total};
+  const voucherAmt=voucher?round2(Math.min(fin(voucher.balance),Math.max(0,grossPayable-exchange))):0;
+  if(discount>0)items.push({stockId:"",category:"discount",description:"Discount",hsn:"7113",qty:1,rate:discount,gst:0,weight:0,purity:"",making:0,makingPct:0,wastagePct:0,wastage:0,hallmark:0,huid:"",amount:-discount});
+  if(exchange>0)items.push({stockId:"",category:"exchange",description:"Old gold exchange",hsn:"7113",qty:round3(ow),rate:round2(orate),gst:0,weight:round3(ow),purity:"",making:0,makingPct:0,wastagePct:0,wastage:0,hallmark:0,huid:"",amount:-exchange});
+  if(voucherAmt>0)items.push({stockId:"",category:"voucher",description:"Old gold voucher ("+(voucher.no||"voucher")+")",hsn:"7113",qty:1,rate:voucherAmt,gst:0,weight:0,purity:"",making:0,makingPct:0,wastagePct:0,wastage:0,hallmark:0,huid:"",amount:-voucherAmt});
+  const raw=round2(grossPayable-exchange-voucherAmt),total=Math.max(0,Math.round(raw));
+  return {items,productTotal,makingTotal,wastageTotal,hallmarkTotal,subtotal,
+   discount,discountRaw,exchange,exchangeFull,voucherId:voucher?voucher.id:"",
+   voucherNo:voucher?voucher.no||"":"",voucherCustomerId:voucher?voucher.customerId:"",
+   voucherAmt,voucherCredit,exchangeWeight:ow,exchangeRate:orate,
+   taxable,cgst,sgst,gstTotal,gstSlabs,round:round2(total-raw),total};
+ }
+ function billWarnings(c){
+  const warnings=[];
+  activeRows().forEach((r,i)=>{
+   if(r.category==="gold"&&!String(r.huid||"").trim())
+    warnings.push(`Item ${i+1}: HUID is blank on a gold item. BIS/HUID should be on the invoice.`);
+  });
+  return warnings;
  }
  function billErrors(c,paid){const errors=[];
   if(!$("#billName").value.trim())errors.push("Customer name is required.");
   const phone=phone10($("#billPhone").value);
   if(!validMobile(phone))errors.push("Enter a valid 10-digit mobile number (starts with 6-9).");
   if(!activeRows().length)errors.push("Add at least one item to the bill.");
+  if(LIVE&&db.invoiceSeqKnown===false&&!rpcAvailable())
+   errors.push("Bill numbers could not be loaded from the server. Refresh the page before billing so the invoice number is correct.");
+  const stockNeed={};
   activeRows().forEach((r,i)=>{
    if(!String(r.description).trim())errors.push(`Item ${i+1}: product name missing.`);
    if(!/^\d{4,8}$/.test(String(r.hsn)))errors.push(`Item ${i+1}: HSN must be 4-8 digits.`);
-   if(!(Number(r.qty)>0)||Number(r.qty)>50)errors.push(`Item ${i+1}: quantity must be between 1 and 50.`);
+   if(!Number.isInteger(Number(r.qty))||Number(r.qty)<1||Number(r.qty)>CAPS.qtyMax)
+    errors.push(`Item ${i+1}: quantity must be a whole number between 1 and 50.`);
    if(!(Number(r.rate)>0)&&!(r.stockPrice>0))errors.push(`Item ${i+1}: rate must be more than 0.`);
-   if(Number(r.rate)>200000)errors.push(`Item ${i+1}: rate looks wrong (over ₹2,00,000). Check the rate.`);
+   if(!(r.stockPrice>0)&&Number(r.rate)>CAPS.rateMax)errors.push(`Item ${i+1}: rate looks wrong (over ₹2,00,000). Check the rate.`);
    if(isMetal(r)&&!(Number(r.weight)>0))errors.push(`Item ${i+1}: weight (grams) is required for ${r.category}.`);
-   if(isMetal(r)&&Number(r.weight)>1000)errors.push(`Item ${i+1}: weight ${r.weight} g looks wrong for one piece (limit 1000 g). Check grams vs milligrams.`);
+   if(isMetal(r)&&Number(r.weight)>CAPS.weightMax)errors.push(`Item ${i+1}: weight ${r.weight} g looks wrong for one piece (limit 1000 g). Check grams vs milligrams.`);
+   if(isMetal(r)&&decPlaces(r.weight)>3)errors.push(`Item ${i+1}: weight can have maximum 3 decimal places (e.g. 12.345 g).`);
    if((Number(r.making)||0)<0||Number(r.making)>1000000)errors.push(`Item ${i+1}: making charges look wrong.`);
+   if((Number(r.makingPct)||0)<0||(Number(r.makingPct)||0)>CAPS.makingPctMax)
+    errors.push(`Item ${i+1}: making % must be between 0 and 100.`);
+   if((Number(r.wastagePct)||0)<0||(Number(r.wastagePct)||0)>CAPS.wastagePctMax)
+    errors.push(`Item ${i+1}: wastage % must be between 0 and ${CAPS.wastagePctMax}.`);
+   if((Number(r.hallmark)||0)<0||(Number(r.hallmark)||0)>CAPS.hallmarkMax)
+    errors.push(`Item ${i+1}: hallmark charge must be between ₹0 and ${inr(CAPS.hallmarkMax)} per line.`);
+   if(!GST_SLABS.includes(Number(r.gst)))
+    errors.push(`Item ${i+1}: GST % must be one of ${GST_SLABS.join(", ")}.`);
    if(itemAmount(r)>5000000)errors.push(`Item ${i+1}: amount ${inr(itemAmount(r))} looks wrong. Check weight and rate.`);
    if(r.huid&&!/^[A-Z0-9]{6}$/i.test(String(r.huid).trim()))errors.push(`Item ${i+1}: HUID must be 6 letters/digits.`);
-   if(r.stockId){const st=db.stock.find(x=>x.id===r.stockId);if(st&&Number(r.qty)>st.qty)errors.push(`Item ${i+1}: only ${st.qty} in stock.`)}
+   if(r.category==="gold"&&!String(r.huid||"").trim()&&!(session&&session.role==="owner"))
+    errors.push(`Item ${i+1}: HUID is blank. Only the owner can override and save without HUID.`);
+   if(r.stockId)stockNeed[r.stockId]=(stockNeed[r.stockId]||0)+(Number(r.qty)||0);
   });
-  if(c.discount<0||c.discount>c.subtotal)errors.push("Discount cannot be more than product + making total.");
-  if(c.exchange<0)errors.push("Old gold exchange cannot be negative.");
+  // Duplicate stock rows are aggregated before comparing with stock qty.
+  Object.keys(stockNeed).forEach(id=>{const st=db.stock.find(x=>x.id===id);
+   if(st&&stockNeed[id]>st.qty)errors.push(`Only ${st.qty} in stock for ${st.name}, but the bill needs ${stockNeed[id]} in total.`)});
+  if(c.discountRaw<0)errors.push("Discount cannot be negative.");
+  if(c.discount>c.subtotal)errors.push("Discount cannot be more than product + making total.");
+  if(c.subtotal>0&&c.discount>=c.subtotal){
+   if(!(session&&session.role==="owner"))
+    errors.push("100% discount needs owner approval. Only the owner can save this bill.");
+   else if(!String(($("#discountReason")||{}).value||"").trim())
+    errors.push("Enter the reason for 100% discount (owner approval).");
+  }
+  if(c.exchangeWeight<0)errors.push("Old gold weight cannot be negative.");
+  if(c.exchangeRate<0)errors.push("Old gold exchange rate cannot be negative.");
+  if(c.exchangeWeight>0&&decPlaces(c.exchangeWeight)>3)errors.push("Old gold weight can have maximum 3 decimal places.");
+  if(c.exchangeWeight>CAPS.weightMax)errors.push("Old gold weight looks wrong (limit 1000 g).");
+  if(c.exchangeRate>CAPS.rateMax)errors.push("Old gold exchange rate looks wrong (over ₹2,00,000/g).");
+  if((c.exchangeWeight>0)!==(c.exchangeRate>0)&&c.exchangeFull===0)
+   errors.push("Enter both old gold weight and exchange rate, or leave both zero.");
+  const selCust=$("#billCustomer").value;
+  if(c.voucherId){
+   if(!selCust)errors.push("Select the existing customer who owns this voucher before using it.");
+   else if(c.voucherCustomerId&&String(c.voucherCustomerId)!==String(selCust))
+    errors.push("This voucher belongs to another customer and cannot be used on this bill.");
+  }
+  const due=($("#billDue")||{}).value||"";
+  if(due&&paid<c.total&&due<today())
+   errors.push("Khata due date cannot be in the past. Choose today or a future date.");
   if(c.total<0)errors.push("Total payable cannot be negative.");
   if(c.total>20000000)errors.push("Bill total over ₹2 crore looks wrong. Check weight and rate before saving.");
-  if(paid<0||paid>c.total)errors.push("Paid amount cannot be more than total payable.");
+  const parts=splitParts();
+  if(splitActive&&[parts.cash,parts.upi,parts.card].some(v=>v<0))
+   errors.push("Split payment parts cannot be negative. Enter each part as ₹0 or more.");
+  if(paid<0)errors.push("Paid amount cannot be negative.");
+  if(paid>c.total)errors.push("Paid amount cannot be more than total payable.");
   return errors}
+ // Draft autosave: customer, items, adjustments and payment are kept in
+ // this browser so refresh / idle lock / tab switch never loses a bill
+ // being typed. Cleared on save, full logout and session expiry.
+ const DRAFT_FIELDS=["billCustomer","billName","billPhone","billAddress","billDue",
+  "oldWeight","oldRate","billDiscount","discountReason","billPaidInput","payCash","payUpi","payCard","billVoucher"];
+ function draftMeaningful(fields){
+  if(billRows.some(r=>r.committed||rowStarted(r)))return true;
+  return ["billName","billPhone","billAddress","discountReason"].some(k=>String(fields[k]||"").trim())
+   ||["oldWeight","billDiscount","billPaidInput","payCash","payUpi","payCard"].some(k=>fin(fields[k])>0)
+   ||!!fields.billCustomer;
+ }
+ function saveDraftNow(){
+  if(savingBill||!$("#billForm"))return;
+  const fields={};DRAFT_FIELDS.forEach(id=>{const el=document.getElementById(id);fields[id]=el?el.value:""});
+  if(!draftMeaningful(fields)){clearBillDraftStorage();return}
+  billDraftDirty=true;
+  try{localStorage.setItem("kj_bill_draft_v1",JSON.stringify({
+   at:new Date().toISOString(),rows:billRows,fields,payMode,singlePaid,splitActive,offlineId:draftOfflineId}))}catch(e){}
+ }
+ flushBillDraft=saveDraftNow;
+ function scheduleDraftSave(){
+  if(savingBill)return;
+  clearTimeout(billDraftSaveTimer);
+  billDraftSaveTimer=setTimeout(saveDraftNow,400);
+ }
+ function restoreDraft(){
+  let draft=null;
+  try{draft=JSON.parse(localStorage.getItem("kj_bill_draft_v1")||"null")}catch(e){}
+  if(!draft||!draft.fields)return;
+  if(!draftMeaningful(draft.fields)&&!(draft.rows||[]).some(r=>r&&(r.committed||String(r.description||"").trim())))return;
+  if(Array.isArray(draft.rows)&&draft.rows.length)
+   billRows=draft.rows.map(r=>({...newBillRow(),...r,editing:false}));
+  DRAFT_FIELDS.forEach(id=>{const el=document.getElementById(id);
+   if(el&&draft.fields[id]!=null&&id!=="billVoucher")el.value=draft.fields[id]});
+  if(["cash","upi","card"].includes(draft.payMode))payMode=draft.payMode;
+  singlePaid=fin(draft.singlePaid);splitActive=!!draft.splitActive;
+  if(draft.offlineId)draftOfflineId=draft.offlineId;
+  $$("[data-paymode]").forEach(x=>{const on=x.dataset.paymode===payMode;
+   x.classList.toggle("active",on);x.setAttribute("aria-pressed",on?"true":"false")});
+  refreshVoucherOptions();
+  const vEl=$("#billVoucher");
+  if(vEl&&draft.fields.billVoucher)vEl.value=draft.fields.billVoucher;
+  billDraftDirty=true;
+  if(!billDraftRestoredOnce){billDraftRestoredOnce=true;
+   toast("Unsaved bill draft restored from this browser — check it before saving.")}
+ }
  function summary(){const c=calc(),paid=paidNow();
   $("#billSummary").innerHTML=`<p class="eyebrow">${esc(SHOP.shortName)}</p><h3 style="margin:0 0 10px">Invoice summary</h3>
   <div class="tot-row"><span>Product total</span><b class="num">${inr(c.productTotal)}</b></div>
@@ -1616,31 +2211,76 @@ function viewBilling(){
   $("#khataBalance").textContent=inr(Math.max(0,c.total-paid));
   $("#oldGoldVal").textContent=c.exchange?"− "+inr(c.exchange):"";
   $("#discountVal").textContent=c.discount?"− "+inr(c.discount):"";
-  const errs=billErrors(c,paid);
+  const errs=billErrors(c,paid),warns=billWarnings(c);
   $("#mistakeCheck").innerHTML=`<h3>Mistake check</h3>`+
    (errs.length?errs.map(e=>`<div class="check-row bad"><span class="check-dot bad">!</span>${esc(e)}</div>`).join("")
-    :`<div class="check-row ok"><span class="check-dot ok">✓</span>Customer, product, weight, rate and payment look correct.</div>`);
+    :`<div class="check-row ok"><span class="check-dot ok">✓</span>Customer, product, weight, rate and payment look correct.</div>`)+
+   warns.map(w=>`<div class="check-row"><span class="check-dot">!</span>${esc(w)}${session&&session.role==="owner"?" Owner override will be asked on save.":""}</div>`).join("")+
+   (db.offlineQueue.length?`<div class="check-row"><span class="check-dot">!</span>${db.offlineQueue.length} offline bill(s) waiting to sync — see Reports. Sync before logout.</div>`:"");
   const sel=db.customers.find(x=>x.id===$("#billCustomer").value);
   $("#custLinkUrl").textContent=sel?customerLink(sel):location.host+"/#/c/… (created on save)";
   const saveBtn=document.querySelector(".bill-save"),waBtn=$("#waBill");
-  if(saveBtn)saveBtn.disabled=errs.length>0;
-  if(waBtn&&waBtn.textContent!=="Saving bill…")waBtn.disabled=errs.length>0;}
+  if(saveBtn)saveBtn.disabled=errs.length>0||savingBill;
+  if(waBtn&&waBtn.textContent!=="Saving bill…")waBtn.disabled=errs.length>0||savingBill;
+  scheduleDraftSave();}
  function paymentBreakdown(){
-  const cash=Number($("#payCash").value)||0,upi=Number($("#payUpi").value)||0,card=Number($("#payCard").value)||0;
-  if(cash+upi+card>0)return {cash,upi,card};
-  const paid=Number($("#billPaidInput").value)||0;
-  return paid>0?{[payMode]:paid}:{};
+  if(splitActive){const p=splitParts();const out={};
+   ["cash","upi","card"].forEach(k=>{if(p[k]>0)out[k]=round2(p[k])});return out}
+  return singlePaid>0?{[payMode]:round2(singlePaid)}:{};
+ }
+ function refreshVoucherOptions(){
+  const sel=$("#billVoucher");if(!sel)return;
+  const custId=$("#billCustomer").value,keep=sel.value;
+  const mine=custId?(db.vouchers||[]).filter(v=>v.status==="active"&&fin(v.balance)>0&&String(v.customerId)===String(custId)):[];
+  sel.innerHTML=`<option value="">${custId?(mine.length?"No voucher":"No active voucher for this customer"):"Select customer first — vouchers are customer-wise"}</option>`+
+   mine.map(v=>`<option value="${esc(v.id)}">${esc(v.no)} · ${esc(v.customerName||"")} · ${inr(v.balance)}</option>`).join("");
+  if(mine.some(v=>String(v.id)===keep))sel.value=keep;
  }
  function draftInvoice(){const c=calc(),paid=paidNow();
-  return {no:"KJ-"+db.invoiceSeq,date:today(),createdAt:new Date().toISOString(),customerName:$("#billName").value.trim()||"Customer",phone:phone10($("#billPhone").value),dueDate:($("#billDue")||{}).value||"",
+  return {draft:true,no:"KJ-"+db.invoiceSeq,date:today(),createdAt:new Date().toISOString(),customerName:$("#billName").value.trim()||"Customer",phone:phone10($("#billPhone").value),dueDate:($("#billDue")||{}).value||"",
    address:$("#billAddress").value.trim(),items:c.items,taxable:c.taxable,cgst:c.cgst,sgst:c.sgst,round:c.round,total:c.total,paid,paymentMode:$("#billMode").value,
-   paymentBreakdown:paymentBreakdown(),discount:c.discount,exchange:c.exchange,voucherId:c.voucherId,voucherAmt:c.voucherAmt,voucherCredit:c.voucherCredit,exchangeWeight:c.exchangeWeight,exchangeRate:c.exchangeRate}}
- ["#payCash","#payUpi","#payCard","#billPaidInput","#oldWeight","#oldRate","#billDiscount","#billName","#billPhone"].forEach(sel=>$(sel).oninput=summary);
+   paymentBreakdown:paymentBreakdown(),discount:c.discount,exchange:c.exchange,voucherId:c.voucherId,voucherNo:c.voucherNo,voucherAmt:c.voucherAmt,voucherCredit:c.voucherCredit,exchangeWeight:c.exchangeWeight,exchangeRate:c.exchangeRate}}
+ ["#oldWeight","#oldRate","#billDiscount","#discountReason","#billName","#billPhone","#billDue"].forEach(sel=>{const el=$(sel);if(el)el.oninput=summary});
+ ["#payCash","#payUpi","#payCard"].forEach(sel=>$(sel).oninput=()=>{
+  const p=splitParts();
+  splitActive=[p.cash,p.upi,p.card].some(v=>v!==0);
+  if(!splitActive)$("#billPaidInput").value=singlePaid; // cleared split: restore single amount
+  summary()});
+ $("#billPaidInput").oninput=e=>{
+  if(splitActive){splitActive=false;["#payCash","#payUpi","#payCard"].forEach(sel=>$(sel).value=0)}
+  singlePaid=Number(e.target.value)||0;summary()};
  $$("[data-paymode]").forEach(b=>b.onclick=()=>{payMode=b.dataset.paymode;
-  $$("[data-paymode]").forEach(x=>x.classList.toggle("active",x===b));summary()});
+  $$("[data-paymode]").forEach(x=>{x.classList.toggle("active",x===b);x.setAttribute("aria-pressed",x===b?"true":"false")});summary()});
+ let custSearchTimer=null;
+ // Rebuild options (Safari ignores option.hidden): keep the selected
+ // customer visible even when it does not match the search text.
+ const rebuildBillCustomers=q=>{
+  const sel=$("#billCustomer");if(!sel)return;
+  const keep=sel.value,term=String(q||"").toLowerCase();
+  const matches=db.customers.filter(c=>!c.deleted&&(!term||(c.name+" "+(c.phone||"")).toLowerCase().includes(term)||String(c.id)===String(keep)));
+  sel.innerHTML=`<option value="">New / walk-in customer</option>`+
+   matches.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} — ${esc(c.phone||"")}</option>`).join("");
+  sel.value=keep;
+ };
  $("#billCustSearch").oninput=e=>{const q=e.target.value.toLowerCase();
-  $$("#billCustomer option").forEach(o=>{o.hidden=!!(o.value&&q&&!o.textContent.toLowerCase().includes(q))})};
- $("#billCustomer").onchange=e=>{const c=db.customers.find(x=>x.id===e.target.value);if(c){$("#billName").value=c.name;$("#billPhone").value=c.phone||"";$("#billAddress").value=c.address||""}summary()};
+  rebuildBillCustomers(q);
+  // Server-side search beyond the loaded 50 customers (debounced, capped).
+  if(!LIVE)return;clearTimeout(custSearchTimer);
+  const term=sanitizeSearchQ(e.target.value);
+  if(term.length<2)return;
+  custSearchTimer=setTimeout(async()=>{
+   try{
+    const rows=await window.KJ_API.list("customers",{select:"id,name,phone,address,public_token,deleted_at",
+     or:"(name.ilike.*"+term+"*,phone.ilike.*"+term+"*)",deleted_at:"is.null",order:"created_at.desc",limit:LIM.pageSize});
+    let added=false;
+    (rows||[]).forEach(r=>{if(!db.customers.some(c=>String(c.id)===String(r.id))){db.customers.push(mapCustomerRow(r));added=true}});
+    if(added&&$("#billCustomer")){
+     rebuildBillCustomers($("#billCustSearch")?$("#billCustSearch").value:"");
+     refreshVoucherOptions();
+    }
+   }catch(err){/* local search still works */}
+  },350)};
+ $("#billCustomer").onchange=e=>{const c=db.customers.find(x=>x.id===e.target.value);if(c){$("#billName").value=c.name;$("#billPhone").value=c.phone||"";$("#billAddress").value=c.address||""}refreshVoucherOptions();summary()};
  $("#addRow").onclick=()=>{
   const draft=billRows.find(r=>!r.committed);
   if(draft){
@@ -1654,21 +2294,26 @@ function viewBilling(){
   if(el){el.focus();el.scrollIntoView({behavior:"smooth",block:"center"})}
  };
  $("#previewBill").onclick=()=>previewInvoice(draftInvoice());
- const estInvoice=()=>{const d=draftInvoice();return {...d,estimate:true,no:"EST-"+String(Date.now()).slice(-6),paid:0,paymentMode:"credit",paymentBreakdown:{}}};
+ const estInvoice=()=>{const d=draftInvoice();return {...d,estimate:true,no:"EST-"+newUuid().replace(/-/g,"").slice(0,12).toUpperCase(),paid:0,paymentMode:"credit",paymentBreakdown:{}}};
  $("#previewEstimate").onclick=()=>previewInvoice(estInvoice());
- $("#saveEstimate").onclick=async()=>{const est=estInvoice();if(!est.items.length){toast("Add an item first");return}
+ $("#saveEstimate").onclick=async()=>{if(savingEstimate)return;const est=estInvoice();if(!est.items.length){toast("Add an item first");return}
+  savingEstimate=true;const estBtn=$("#saveEstimate");if(estBtn)estBtn.disabled=true;
+  try{await saveEstimateNow(est)}finally{savingEstimate=false;if(estBtn)estBtn.disabled=false}};
+ async function saveEstimateNow(est){
   const rec={id:uid("est"),no:est.no,customerName:est.customerName,phone:est.phone,total:est.total,payload:est,status:"open",date:today()};
   if(LIVE){try{await window.KJ_API.insert("estimates",{estimate_no:est.no,customer_name:est.customerName,phone:est.phone||null,total:est.total,payload:est,status:"open"});toast("Estimate "+est.no+" saved")}catch(e){toast("Estimate table not ready — run database/04_gaps_pack.sql first")}return}
-  (db.estimates=db.estimates||[]).push(rec);save();toast("Estimate "+est.no+" saved — no stock or khata entry made")};
+  (db.estimates=db.estimates||[]).push(rec);save();toast("Estimate "+est.no+" saved — no stock or khata entry made")}
  const scanEl=$("#billScan");if(scanEl)scanEl.onkeydown=e=>{if(e.key!=="Enter")return;e.preventDefault();
   const q=scanEl.value.trim().toLowerCase();const s=db.stock.find(x=>!x.deleted&&x.qty>0&&(String(x.sku||"").toLowerCase()===q||String(x.huid||"").toLowerCase()===q));
   if(!s){toast("No stock found for this barcode / SKU");return}
   let r=billRows.find(x=>!x.committed&&!rowStarted(x));if(!r){r=newBillRow();billRows.push(r)}
   const cat=s.category==="gold"?"gold":s.category==="silver"?"silver":s.category==="utensil"?"bartan":"other";
-  Object.assign(r,{stockId:s.id,category:cat,description:s.name,hsn:s.hsn||"7113",gst:s.gst,weight:s.weight||"",purity:s.purity||"",rate:rateFor(cat,s.purity)||round2(s.rate),stockPrice:Number(s.rate)||0,makingPct:s.makingPct||0,wastagePct:s.wastagePct||0,huid:s.huid||"",committed:true});
-  r.making=round2(productValue(r)*(Number(r.makingPct)||0)/100);scanEl.value="";drawRows();toast(s.name+" added from scan")};
+  Object.assign(r,{stockId:s.id,category:cat,description:s.name,hsn:s.hsn||"7113",gst:s.gst,weight:s.weight||"",purity:s.purity||"",rate:rateFor(cat,s.purity)||round2(s.rate),stockPrice:Number(s.rate)||0,makingPct:s.makingPct||0,makingMode:"pct",wastagePct:s.wastagePct||0,huid:s.huid||"",committed:true});
+  recomputeMaking(r);scanEl.value="";drawRows();toast(s.name+" added from scan")};
  const vEl=$("#billVoucher");if(vEl)vEl.onchange=summary;
- $("#downloadBill").onclick=()=>downloadInvoicePDF(draftInvoice());
+ $("#downloadBill").onclick=()=>{const d=draftInvoice();
+  if(!(d.items&&d.items.length)){toast("Add an item first — an empty draft has no invoice to download.");return}
+  downloadInvoicePDF(d)};
  $("#waBill").onclick=()=>{
   const c=calc(),paid=paidNow(),errs=billErrors(c,paid);
   if(errs.length){summary();toast("Fix the mistake check first: "+errs[0]);return}
@@ -1676,66 +2321,134 @@ function viewBilling(){
   // Save first so the private invoice link works, then open WhatsApp.
   // No pre-opened blank tab: if saving fails there is nothing stranded,
   // and the error is shown here instead.
-  pendingWhatsApp={invoiceNo:"KJ-"+db.invoiceSeq};
+  pendingWhatsApp={offlineId:draftOfflineId};
   const btn=$("#waBill");btn.disabled=true;btn.textContent="Saving bill…";
   toast("Saving bill, then opening WhatsApp…");
   $("#billForm").requestSubmit();
  };
  $("#copyCustLink").onclick=async()=>{const sel=db.customers.find(x=>x.id===$("#billCustomer").value);
   if(!sel){toast("Select an existing customer, or save the bill first");return}
-  await navigator.clipboard.writeText(customerLink(sel));toast("Customer link copied")};
- drawRows(); bindInvoiceActions(); $("#billForm").noValidate=true;
- $("#billForm").onsubmit=e=>{e.preventDefault();const c=calc(),paid=paidNow();
+  copyText(customerLink(sel),"Customer link copied")};
+ restoreDraft();
+ refreshVoucherOptions();drawRows(); bindInvoiceActions(); $("#billForm").noValidate=true;
+ $("#billForm").onsubmit=async e=>{e.preventDefault();
+  if(savingBill)return; // double-click guard: one save per draft
+  const c=calc(),paid=paidNow();
   const errors=billErrors(c,paid);
-  if(errors.length){if(pendingWhatsApp){pendingWhatsApp=null;toast("Bill not saved: "+errors[0])}notice="Error: "+errors.join(" ");renderAdmin();return}
-  let custId=$("#billCustomer").value;
-  const billPhone=phone10($("#billPhone").value);
-  if(!custId){const dup=db.customers.find(x=>!x.deleted&&phone10(x.phone)===billPhone);
-   if(dup)custId=dup.id}
-  const newCust=!custId?{id:uid("c"),name:$("#billName").value.trim(),phone:billPhone,address:$("#billAddress").value.trim(),token:token(),deleted:false}:null;
-  if(newCust){db.customers.push(newCust);custId=newCust.id}
-  const inv={id:uid("inv"),no:"KJ-"+(db.invoiceSeq++),date:today(),createdAt:new Date().toISOString(),customerId:custId,customerName:$("#billName").value.trim(),phone:billPhone,address:$("#billAddress").value.trim(),dueDate:($("#billDue")||{}).value||"",
-   items:c.items,taxable:c.taxable,cgst:c.cgst,sgst:c.sgst,round:c.round,total:c.total,paid,paymentMode:$("#billMode").value,paymentBreakdown:paymentBreakdown(),
-   discount:c.discount,exchange:c.exchange,voucherId:c.voucherId,voucherAmt:c.voucherAmt,voucherCredit:c.voucherCredit,exchangeWeight:c.exchangeWeight,exchangeRate:c.exchangeRate,status:"issued",deleted:false,offlineId:uid("off")};
-  db.invoices.push(inv);
-  const _bd=paymentBreakdown();const _parts=["cash","upi","card"].filter(k=>fin(_bd[k])>0);
-  if(_parts.length)_parts.forEach(k=>db.payments.push({id:uid("p"),customerId:custId,invoiceNo:inv.no,amount:round2(_bd[k]),mode:k,date:today(),note:"Paid at billing ("+k+")"}));
-  else if(paid>0)db.payments.push({id:uid("p"),customerId:custId,invoiceNo:inv.no,amount:paid,mode:inv.paymentMode,date:today(),note:"Paid at billing"});
-  if(inv.voucherId){const v=(db.vouchers||[]).find(x=>String(x.id)===String(inv.voucherId));if(v){v.balance=round2(fin(v.balance)-fin(inv.voucherAmt));if(v.balance<=0)v.status="redeemed"}}
-  if(fin(inv.voucherCredit)>0)(db.vouchers=db.vouchers||[]).push({id:uid("ogv"),no:"OGV-"+inv.no,customerId:custId,customerName:inv.customerName,weight:inv.exchangeWeight,rate:inv.exchangeRate,amount:inv.voucherCredit,balance:inv.voucherCredit,status:"active",date:today()});
-  c.items.forEach(r=>{if(r.stockId){const s=db.stock.find(x=>x.id===r.stockId);if(s)s.qty=Math.max(0,s.qty-r.qty)}});
-  const offline=!navigator.onLine;
-  billRows=[newBillRow()];
-  if(LIVE){
-   const payload={invoice:inv,newCustomer:newCust};
-   if(offline){db.offlineQueue.push({type:"invoice",offlineId:inv.offlineId,payload,at:new Date().toISOString()});save();
-    if(pendingWhatsApp){pendingWhatsApp=null;toast("Bill saved offline — send WhatsApp after sync")}
-    notice=`Bill ${inv.no} saved offline (${inr(inv.total)}). It will sync from Reports when internet returns.`;renderAdmin();return}
-   notice="Saving bill…";renderAdmin();
-   pushInvoice(payload).then(async(result)=>{audit("create","invoice",inv.no,"saved");
+  if(errors.length){if(pendingWhatsApp){pendingWhatsApp=null;const wb=$("#waBill");if(wb){wb.disabled=false;wb.textContent="WhatsApp Bill"}toast("Bill not saved: "+errors[0])}
+   notice="Error: "+errors.join(" ");renderAdmin();return}
+  savingBill=true;
+  const saveBtn=document.querySelector(".bill-save");
+  if(saveBtn){saveBtn.disabled=true;saveBtn.textContent="Saving…"}
+  const releaseGuard=()=>{savingBill=false;draftOfflineId=newUuid();clearBillDraftStorage()};
+  try{
+   // Owner overrides: 100% discount (reason required, audited) and
+   // blank HUID on gold. Staff are already blocked in billErrors.
+   if(c.subtotal>0&&c.discount>=c.subtotal){
+    const reason=String(($("#discountReason")||{}).value||"").trim();
+    if(!await confirmDialog("Save bill with 100% discount?",
+     "Total payable will be ₹0 and stock will be deducted. Reason: "+reason,"Save ₹0 Bill")){
+     savingBill=false;if(saveBtn){saveBtn.disabled=false;saveBtn.textContent="Save Bill"}return}
+    c.discountReason=reason;
+   }
+   const warns=billWarnings(c);
+   if(warns.length&&session&&session.role==="owner"){
+    if(!await confirmDialog("Save without HUID?",warns.join(" ")+" Save anyway as owner override?","Save Anyway")){
+     savingBill=false;if(saveBtn){saveBtn.disabled=false;saveBtn.textContent="Save Bill"}return}
+    c.huidOverride=true;
+   }
+   let custId=$("#billCustomer").value;
+   const billPhone=phone10($("#billPhone").value);
+   if(!custId){const dup=db.customers.find(x=>!x.deleted&&phone10(x.phone)===billPhone);
+    if(dup)custId=dup.id}
+   const newCust=!custId?{id:uid("c"),name:$("#billName").value.trim(),phone:billPhone,address:$("#billAddress").value.trim(),token:token(),deleted:false}:null;
+   if(newCust){db.customers.push(newCust);custId=newCust.id}
+   // Invoice number: provisional only here. save_bill allocates the real
+   // number server-side; the sequential fallback renumbers on 409.
+   // invoice_no_preview (no burn) keeps the provisional number accurate.
+   let invNo="KJ-"+db.invoiceSeq;
+   const offline=!navigator.onLine;
+   if(LIVE&&!offline){
+    const previewNo=await rpcPreviewInvoiceNo().catch(()=>null);
+    if(previewNo)invNo=previewNo;
+   }
+   db.invoiceSeq++;
+   const inv={id:uid("inv"),no:invNo,date:today(),createdAt:new Date().toISOString(),customerId:custId,customerName:$("#billName").value.trim(),phone:billPhone,address:$("#billAddress").value.trim(),dueDate:paid<c.total?(($("#billDue")||{}).value||""):"",
+    items:c.items,taxable:c.taxable,cgst:c.cgst,sgst:c.sgst,round:c.round,total:c.total,paid,paymentMode:$("#billMode").value,paymentBreakdown:paymentBreakdown(),
+    discount:c.discount,discountReason:c.discountReason||"",exchange:c.exchange,voucherId:c.voucherId,voucherNo:c.voucherNo,voucherAmt:c.voucherAmt,voucherCredit:c.voucherCredit,exchangeWeight:c.exchangeWeight,exchangeRate:c.exchangeRate,status:"issued",deleted:false,offlineId:draftOfflineId};
+   db.invoices.push(inv);
+   const _bd=paymentBreakdown();const _parts=["cash","upi","card"].filter(k=>fin(_bd[k])>0);
+   if(_parts.length)_parts.forEach(k=>db.payments.push({id:uid("p"),customerId:custId,invoiceNo:inv.no,amount:round2(_bd[k]),mode:k,date:today(),note:"Paid at billing ("+k+")"}));
+   else if(paid>0)db.payments.push({id:uid("p"),customerId:custId,invoiceNo:inv.no,amount:paid,mode:inv.paymentMode,date:today(),note:"Paid at billing"});
+   if(inv.voucherId){const v=(db.vouchers||[]).find(x=>String(x.id)===String(inv.voucherId));if(v){v.balance=round2(fin(v.balance)-fin(inv.voucherAmt));if(v.balance<=0)v.status="redeemed"}}
+   if(fin(inv.voucherCredit)>0)(db.vouchers=db.vouchers||[]).push({id:uid("ogv"),no:"OGV-"+inv.no,customerId:custId,customerName:inv.customerName,weight:inv.exchangeWeight,rate:inv.exchangeRate,amount:inv.voucherCredit,balance:inv.voucherCredit,status:"active",date:today()});
+   c.items.forEach(r=>{if(r.stockId){const st=db.stock.find(x=>x.id===r.stockId);if(st)st.qty=Math.max(0,st.qty-r.qty)}});
+   billRows=[newBillRow()];
+   const auditNote=["saved",c.discountReason?"100% discount reason: "+c.discountReason:"",
+    c.huidOverride?"HUID blank owner override":"",inv.voucherCredit?"credit voucher "+inr(inv.voucherCredit):""]
+    .filter(Boolean).join("; ");
+   if(LIVE){
+    const payload={invoice:inv,newCustomer:newCust};
+    const queueIt=why=>{
+     if(!db.offlineQueue.some(q=>q.offlineId===inv.offlineId))
+      db.offlineQueue.push({type:"invoice",offlineId:inv.offlineId,payload,at:new Date().toISOString(),attempts:0,lastError:why||""});
+     save();
+    };
+    if(offline){queueIt("offline");
+     if(pendingWhatsApp){pendingWhatsApp=null;toast("Bill saved offline — send WhatsApp after sync")}
+     notice=`Bill ${inv.no} saved offline (${inr(inv.total)}). ${db.offlineQueue.length} bill(s) in offline queue — sync from Reports when internet returns, before logout.`;
+     releaseGuard();renderAdmin();return}
+    notice="Saving bill…";renderAdmin();
+    try{
+     const result=await pushInvoice(payload);
+     if(result&&result.invoiceNo&&result.invoiceNo!==inv.no){
+      db.payments.forEach(x=>{if(x.invoiceNo===inv.no&&x.customerId===custId)x.invoiceNo=result.invoiceNo});
+      const credit=(db.vouchers||[]).find(v=>v.no==="OGV-"+inv.no);if(credit)credit.no="OGV-"+result.invoiceNo;
+      inv.no=result.invoiceNo;
+      const n=parseInt(inv.no.replace(/\D/g,""),10);if(n>=db.invoiceSeq)db.invoiceSeq=n+1;
+     }
+     audit("create","invoice",inv.no,auditNote+(result&&result.renumbered?"; renumbered after number collision":""));
+     if(inv.voucherId&&fin(inv.voucherAmt)>0)audit("redeem","voucher",inv.voucherNo||inv.voucherId,inr(inv.voucherAmt)+" used on "+inv.no);
+     if(fin(inv.voucherCredit)>0)audit("create","voucher","OGV-"+inv.no,"credit voucher "+inr(inv.voucherCredit)+" issued");
      if(result&&result.saved)inv.id=result.saved.id;
      if(newCust&&result){newCust.id=result.customerId;if(result.customerToken)newCust.token=result.customerToken;inv.customerId=result.customerId}
-     const waPending=pendingWhatsApp&&pendingWhatsApp.invoiceNo===inv.no;pendingWhatsApp=null;
-     try{await refreshAdmin(`Bill ${inv.no} saved (${inr(inv.total)}). Use Preview / Download PDF / WhatsApp from Recent Bills.`)}catch(e){}
+     const waPending=pendingWhatsApp&&pendingWhatsApp.offlineId===inv.offlineId;pendingWhatsApp=null;
+     releaseGuard();
+     try{await refreshAdmin(`Bill ${inv.no} saved (${inr(inv.total)}). Use Preview / Download PDF / WhatsApp from Recent Bills.`)}catch(err){}
      if(waPending){
       const cust=db.customers.find(x=>x.id===(result&&result.customerId))||
        (result&&result.customerToken?{token:result.customerToken,phone:inv.phone}:null);
       openWhatsAppInvoice(inv,cust);
-     }})
-    .catch(err=>{db.offlineQueue.push({type:"invoice",offlineId:inv.offlineId,payload,at:new Date().toISOString()});save();
+     }
+    }catch(err){
+     queueIt(err.message||"");
      if(pendingWhatsApp){pendingWhatsApp=null;toast("Bill could not be saved — WhatsApp not opened. Sync from Reports, then send from Recent Bills.")}
-     notice="Error: Bill could not reach the server ("+err.message+"). Saved in offline queue — sync from Reports.";renderAdmin()});
-   return;
+     notice="Error: Bill could not reach the server ("+err.message+"). Saved in offline queue ("+db.offlineQueue.length+" waiting) — sync from Reports. It will be renumbered automatically if the number was taken.";
+     releaseGuard();renderAdmin();
+    }
+    return;
+   }
+   if(offline)db.offlineQueue.push({type:"invoice",id:inv.id,offlineId:inv.offlineId,at:new Date().toISOString(),attempts:0,lastError:"offline"});
+   audit("create","invoice",inv.no,(offline?"saved offline, queued for sync; ":"")+auditNote);
+   if(inv.voucherId&&fin(inv.voucherAmt)>0)audit("redeem","voucher",inv.voucherNo||inv.voucherId,inr(inv.voucherAmt)+" used on "+inv.no);
+   if(fin(inv.voucherCredit)>0)audit("create","voucher","OGV-"+inv.no,"credit voucher "+inr(inv.voucherCredit)+" issued");
+   notice=`Bill ${inv.no} saved (${inr(inv.total)}). ${offline?"Offline: queued for sync ("+db.offlineQueue.length+" waiting).":""} Use Preview / Download PDF / WhatsApp from Recent Bills.`;
+   save();
+   const waPending=pendingWhatsApp&&pendingWhatsApp.offlineId===inv.offlineId;
+   releaseGuard();renderAdmin();
+   if(waPending){
+    if(offline)toast("Bill saved offline — send WhatsApp after sync");
+    else openWhatsAppInvoice(inv,db.customers.find(x=>x.id===custId));
+    pendingWhatsApp=null;
+   }
+  }catch(err){
+   savingBill=false;
+   if(pendingWhatsApp){pendingWhatsApp=null}
+   notice="Error: "+(err.message||err);renderAdmin();
   }
-  if(offline)db.offlineQueue.push({type:"invoice",id:inv.id,offlineId:inv.offlineId,at:new Date().toISOString()});
-  audit("create","invoice",inv.no,offline?"saved offline, queued for sync":"saved");
-  notice=`Bill ${inv.no} saved (${inr(inv.total)}). ${offline?"Offline: queued for sync.":""} Use Preview / Download PDF / WhatsApp from Recent Bills.`;save();renderAdmin();
-  if(pendingWhatsApp&&pendingWhatsApp.invoiceNo===inv.no){
-   if(offline)toast("Bill saved offline — send WhatsApp after sync");
-   else openWhatsAppInvoice(inv,db.customers.find(x=>x.id===custId));
-   pendingWhatsApp=null;
-  }};
+ };
 }
+let stockSearchQ="",custSearchQ="";
 function viewStock(){
  const list=db.stock.filter(x=>showDeletedSimple||!x.deleted).slice(0,LIM.pageSize);
  $("#adminView").innerHTML=head("Stock & QR Tags","Every piece has its own tag with weight, purity and HUID. Deleted items can be restored.","Inventory")+((db.stock.some(x=>!x.deleted&&!x.huid&&x.category==="gold"))?`<div class="alert-banner"><strong>Stock alerts:</strong> ${db.stock.filter(x=>!x.deleted&&!x.huid&&x.category==="gold").length} gold tag(s) missing HUID.</div>`:"")+`
@@ -1747,14 +2460,14 @@ function viewStock(){
  <div class="field"><label>HUID</label><input name="huid"></div>
  <div class="field"><label>HSN</label><input name="hsn" value="7113"></div>
  <div class="field"><label>Weight (g)</label><input name="weight" type="number" step="0.001" min="0"></div>
- <div class="field"><label>Qty</label><input name="qty" type="number" step="0.001" min="0" value="1"></div>
+ <div class="field"><label>Qty</label><input name="qty" type="number" step="1" min="1" value="1"></div>
  <div class="field"><label>Rate (₹) *</label><input name="rate" type="number" step="0.01" min="0" value="${round2(db.rates.k22)}"></div>
  <div class="field"><label>Cost Price (₹)</label><input name="cost" type="number" step="0.01" min="0"></div>
  <div class="field"><label>Supplier</label><input name="supplier"></div>
  <div class="field"><label>Location / Counter</label><input name="location"></div>
  <div class="field"><label>GST %</label><input name="gst" type="number" step="0.01" value="3"></div><div class="field"><label>Default Making %</label><input name="makingPct" type="number" step="0.01" min="0" value="0"></div><div class="field"><label>Default Wastage %</label><input name="wastagePct" type="number" step="0.01" min="0" value="0"></div></div>
  <div class="toolbar"><button class="btn gold">+ Add Item</button><label style="margin-left:auto"><input type="checkbox" id="stockShowDeleted" ${showDeletedSimple?"checked":""}> Show deleted</label></div></form><p class="muted small">Showing latest ${LIM.pageSize} items.</p>
- <div class="toolbar"><input type="search" id="stockSearch" placeholder="Search stock..."></div>
+ <div class="toolbar"><input type="search" id="stockSearch" placeholder="Search stock (name, SKU, HUID)..." value="${esc(stockSearchQ)}"></div>
  <div class="table-wrap"><table><tr><th>SKU</th><th>Item</th><th>Category</th><th>Purity / HUID</th><th>Weight</th><th>Qty</th><th>Rate</th><th>Status</th><th>Action</th></tr>
  ${list.map(s=>`<tr data-search="${esc((s.name+" "+s.sku+" "+s.category+" "+(s.huid||"")).toLowerCase())}"><td>${esc(s.sku||"-")}</td><td>${esc(s.name)}</td><td>${esc(statusLabel(s.category))}</td><td>${esc(s.purity||"-")} ${esc(s.huid||"")}</td><td>${s.weight||"-"}</td><td>${s.qty} ${s.qty<=2&&!s.deleted?'<span class="badge warn">Low</span>':""}</td><td>${inr(s.rate)}</td><td>${s.deleted?'<span class="badge bad">Deleted</span>':'<span class="badge ok">Active</span>'}</td>
  <td><button class="btn small" data-tag="${s.id}">Print Tag</button> ${s.deleted?`<button class="btn small" data-restore="${s.id}">Restore</button>`:`<button class="btn small danger" data-softdel="${s.id}">Delete</button>`}</td></tr>`).join("")||'<tr><td colspan="9">No stock yet. Add the first item above.</td></tr>'}</table></div>
@@ -1771,30 +2484,48 @@ function viewStock(){
   SKU: ${esc(it.sku||"-")} · Purity: ${esc(it.purity||"-")}<br>
   Weight: ${it.weight||"-"} g · HUID: ${esc(it.huid||"-")}<br>
   Rate: ${inr(it.rate)}<br><div style="display:flex;gap:14px;align-items:center;margin-top:10px">${qrSvg(it.sku||it.id)}<div>${barcodeSvg(it.sku||it.id)}<br><b>${esc(it.sku||it.id)}</b></div></div></div>`;window.print()});
- $("#stockForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+ $("#stockForm").onsubmit=async e=>{e.preventDefault();if(!beginSubmit(e.target))return;const f=Object.fromEntries(new FormData(e.target));
   f.name=String(f.name||"").trim();
   if(!f.name){notice="Error: Item name is required.";renderAdmin();return}
   if(!(Number(f.rate)>0)){notice="Error: Rate must be more than 0.";renderAdmin();return}
-  if(!(Number(f.qty)>0)){notice="Error: Quantity must be more than 0.";renderAdmin();return}
+  if(!Number.isInteger(Number(f.qty))||Number(f.qty)<1){notice="Error: Quantity must be a whole number (1 or more).";renderAdmin();return}
   if((f.category==="gold"||f.category==="silver")&&!(Number(f.weight)>0)){notice="Error: Weight is required for gold/silver stock.";renderAdmin();return}
+  if(decPlaces(f.weight)>3){notice="Error: Weight can have maximum 3 decimal places.";renderAdmin();return}
+  if(!GST_SLABS.includes(Number(f.gst))){notice="Error: GST % must be one of "+GST_SLABS.join(", ")+".";renderAdmin();return}
+  if((Number(f.makingPct)||0)<0||(Number(f.makingPct)||0)>CAPS.makingPctMax){notice="Error: Default making % must be between 0 and 100.";renderAdmin();return}
+  if((Number(f.wastagePct)||0)<0||(Number(f.wastagePct)||0)>CAPS.wastagePctMax){notice="Error: Default wastage % must be between 0 and "+CAPS.wastagePctMax+".";renderAdmin();return}
   if(f.huid&&!/^[A-Z0-9]{6}$/i.test(String(f.huid).trim())){notice="Error: HUID must be 6 letters/digits.";renderAdmin();return}
   const item={id:uid("s"),...f,weight:Number(f.weight)||0,qty:Number(f.qty)||0,rate:round2(f.rate),gst:Number(f.gst)||0,deleted:false};
-  if(LIVE){try{let row={sku:item.sku||null,name:item.name,category:item.category,purity:item.purity||null,huid:item.huid||null,hsn:item.hsn||"7113",weight_grams:item.weight||null,qty:item.qty,rate:item.rate,gst_percent:item.gst,cost_price:Number(f.cost)||null,supplier:f.supplier||null,location:f.location||null};
+  if(LIVE){try{let row={sku:item.sku||null,name:item.name,category:item.category,purity:item.purity||null,huid:item.huid||null,hsn:item.hsn||"7113",weight_grams:item.weight||null,qty:item.qty,rate:item.rate,gst_percent:item.gst,making_percent:Number(f.makingPct)||0,wastage_percent:Number(f.wastagePct)||0,cost_price:Number(f.cost)||null,supplier:f.supplier||null,location:f.location||null};
    try{await window.KJ_API.insert("stock_items",row)}
-   catch(e2){if(!/cost_price|supplier|location|column|schema/i.test(e2.message||""))throw e2;
-    delete row.cost_price;delete row.supplier;delete row.location;await window.KJ_API.insert("stock_items",row)}
+   catch(e2){if(!/cost_price|supplier|location|making_percent|wastage_percent|column|schema/i.test(e2.message||""))throw e2;
+    delete row.cost_price;delete row.supplier;delete row.location;delete row.making_percent;delete row.wastage_percent;await window.KJ_API.insert("stock_items",row)}
    audit("create","stock",item.name);await refreshAdmin("Stock item added.")}catch(err){notice="Error: "+err.message;renderAdmin()}return}
   db.stock.push(item);audit("create","stock",item.name);notice="Stock item added.";save();renderAdmin()};
- $$("[data-softdel]").forEach(b=>b.onclick=async()=>{const s=db.stock.find(x=>x.id===b.dataset.softdel);
-  if(!await confirmDialog("Delete stock item?",s.name+" will be removed from stock. Restore is available with Show deleted.","Delete"))return;
+ $$("[data-softdel]").forEach(b=>b.onclick=async()=>{if(!beginButton(b))return;const s=db.stock.find(x=>x.id===b.dataset.softdel);
+  if(!await confirmDialog("Delete stock item?",s.name+" will be removed from stock. Restore is available with Show deleted.","Delete")){releaseButton(b);return}
   if(LIVE){try{await window.KJ_API.softDelete("stock_items",s.id);audit("soft-delete","stock",s.name);await refreshAdmin("Item deleted. Restore is available.")}catch(err){notice="Error: "+err.message;renderAdmin()}return}
   s.deleted=true;audit("soft-delete","stock",s.name);notice="Item deleted. Restore is available.";save();renderAdmin()});
- $$("[data-restore]").forEach(b=>b.onclick=async()=>{const s=db.stock.find(x=>x.id===b.dataset.restore);
+ $$("[data-restore]").forEach(b=>b.onclick=async()=>{if(!beginButton(b))return;const s=db.stock.find(x=>x.id===b.dataset.restore);
   if(LIVE){try{await window.KJ_API.restore("stock_items",s.id);audit("restore","stock",s.name);await refreshAdmin("Item restored.")}catch(err){notice="Error: "+err.message;renderAdmin()}return}
   s.deleted=false;audit("restore","stock",s.name);notice="Item restored.";save();renderAdmin()});
- $("#stockSearch").oninput=e=>{const q=e.target.value.toLowerCase();let shown=0;
+ let stockSearchTimer=null;
+ $("#stockSearch").oninput=e=>{stockSearchQ=e.target.value;const q=stockSearchQ.toLowerCase();let shown=0;
   $$("[data-search]").forEach(r=>{const ok=r.dataset.search.includes(q);r.style.display=ok?"":"none";if(ok)shown++});
-  const nr=$("#stockNoResult");if(nr)nr.style.display=shown?"none":""};
+  const nr=$("#stockNoResult");if(nr)nr.style.display=shown?"none":"";
+  if(!LIVE)return;clearTimeout(stockSearchTimer);
+  const term=sanitizeSearchQ(stockSearchQ);if(term.length<2)return;
+  stockSearchTimer=setTimeout(async()=>{
+   try{
+    const rows=await window.KJ_API.list("stock_items",{select:"id,sku,name,category,purity,huid,hsn,weight_grams,qty,rate,gst_percent,making_percent,wastage_percent,photo_thumb_url,public_visible,deleted_at",
+     or:"(name.ilike.*"+term+"*,sku.ilike.*"+term+"*,huid.ilike.*"+term+"*)",deleted_at:"is.null",order:"created_at.desc",limit:LIM.pageSize});
+    let added=false;
+    (rows||[]).forEach(r=>{if(!db.stock.some(x=>String(x.id)===String(r.id))){db.stock.unshift(mapStockRow(r));added=true}});
+    if(added&&adminTab==="stock"){renderAdmin();
+     const el=$("#stockSearch");if(el){el.focus();el.setSelectionRange(el.value.length,el.value.length);
+      el.dispatchEvent(new Event("input"))}}
+   }catch(err){/* local search still works */}
+  },350)};
 }
 function khataDue(c){
  const invs=db.invoices.filter(i=>i.customerId===c.id&&!i.deleted&&i.status==="issued"&&fin(i.total)>fin(i.paid))
@@ -1815,8 +2546,8 @@ function viewCustomers(){
  <form id="custForm" class="card"><h3>Add Customer</h3><div class="form">
  <div class="field"><label>Name *</label><input name="name" required></div><div class="field"><label>WhatsApp Mobile *</label><input name="phone" inputmode="tel" maxlength="13" placeholder="10-digit mobile" required></div>
  <div class="field"><label>Address</label><input name="address"></div></div><div class="toolbar"><button class="btn">Add Customer</button></div></form>
- <div class="toolbar" style="margin-top:16px"><input type="search" id="custSearch" placeholder="Search name or mobile..."></div>
- <div class="card"><p class="muted">Total pending <strong class="num">${inr(all.reduce((a,c)=>a+customerBalance(c.id),0))}</strong> · ${all.length} customers</p>
+ <div class="toolbar" style="margin-top:16px"><input type="search" id="custSearch" placeholder="Search name or mobile..." value="${esc(custSearchQ)}"></div>
+ <div class="card"><p class="muted">Total pending (current, latest ${LIM.pageSize} customers loaded) <strong class="num">${inr(all.reduce((a,c)=>a+customerBalance(c.id),0))}</strong> · showing ${list.length} of ${all.length} loaded customers — search finds customers beyond the latest ${LIM.pageSize}</p>
  <div id="custList">
  ${list.map(c=>{const bal=customerBalance(c.id),due=bal>0?khataDue(c):null;
   const ledger=[...db.invoices.filter(i=>i.customerId===c.id&&!i.deleted).map(i=>({d:i.date,t:"Bill "+i.no,a:fin(i.total),cls:""})),
@@ -1824,8 +2555,8 @@ function viewCustomers(){
    .sort((a,b)=>String(b.d).localeCompare(String(a.d))).slice(0,20);
   return `<div class="cust" data-cust-search="${esc((c.name+" "+c.phone).toLowerCase())}"><div class="avatar">${esc(c.name.split(" ").map(w=>w[0]).slice(0,2).join("").toUpperCase())}</div>
  <div class="grow"><b>${esc(c.name)}</b><span>${esc(c.phone||"-")} · ${esc(c.address||"")}${due?` · Due since ${esc(fmtDateIST(due.due))} (${due.days>0?due.days+" days":"today"})`:""}</span>
- <div class="toolbar" style="margin:8px 0 0"><button class="btn small" data-copy="${c.id}">Copy Link</button><a class="btn small gold" href="#/c/${c.token}">Open</a><button class="btn small whatsapp" data-sendlink="${c.id}">Send on WhatsApp</button>
- <button class="btn small" data-ledger="${c.id}">Ledger</button></div>
+ <div class="toolbar" style="margin:8px 0 0"><button class="btn small" data-copy="${c.id}">Copy Link</button><a class="btn small gold" href="#/c/${esc(encodeURIComponent(c.token||""))}">Open</a><button class="btn small whatsapp" data-sendlink="${c.id}">Send on WhatsApp</button>
+ <button class="btn small" data-ledger="${esc(c.id)}">Ledger</button>${session.role==="owner"?`<button class="btn small danger" data-reset-link="${esc(c.id)}" title="Revoke the old private link and create a new one (owner only)">Reset Link</button>`:""}</div>
  <div id="ledger-${c.id}" class="hidden" style="margin-top:10px">${ledger.map(x=>`<div class="rate-row"><span>${esc(fmtDateIST(x.d))} · ${esc(x.t)}</span><b class="num" style="${x.cls}">${x.a<0?"− ":""}${inr(Math.abs(x.a))}</b></div>`).join("")||'<p class="muted small">No bills or payments in loaded records.</p>'}</div></div>
  <div class="bal"><span>Udhaar balance</span><b class="num">${inr(bal)}</b>
  <form data-pay="${c.id}" style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -1833,9 +2564,14 @@ function viewCustomers(){
  <select name="mode" style="width:90px"><option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option></select>
  <input name="note" placeholder="Note" style="width:100px">
  <button class="btn small gold">Receive</button></form></div></div>`}).join("")||'<p class="muted">No customers yet.</p>'}
- </div><p class="muted small" id="custNoResult" style="display:none">No customer matches this search.</p></div>`;
+ </div><p class="muted small" id="custNoResult" style="display:none">No customer matches this search.</p>
+ <p class="muted small">Private account links do not expire automatically yet. If a customer's phone is lost or the link is shared with the wrong person, the owner can tap Reset Link — the old link stops working immediately and a new link is created to send on WhatsApp.</p></div>
+ ${session.role==="owner"&&db.customers.some(c=>c.deleted)?`<div class="card" style="margin-top:16px"><h3 style="margin-top:0">Deleted customers (owner restore)</h3>
+ ${db.customers.filter(c=>c.deleted).slice(0,LIM.pageSize).map(c=>`<div class="rate-row"><span><b>${esc(c.name)}</b> · ${esc(c.phone||"-")}</span><button class="btn small gold" data-restore-cust="${esc(c.id)}">Restore Customer</button></div>`).join("")}</div>`:""}`;
  const md=$("#mergeDup");if(md)md.onclick=async()=>{
-  if(!await confirmDialog("Merge duplicate customers?","Customers with the same mobile will be merged into one. Bills, payments, girvi, scheme and orders move to the first record; duplicates are removed from the list.","Merge"))return;
+  if(!session||session.role!=="owner"){toast("Only the shop owner can merge customers.");return}
+  if(!beginButton(md))return;
+  if(!await confirmDialog("Merge duplicate customers?","Customers with the same mobile will be merged into one. Bills, payments, girvi, scheme and orders move to the first record; duplicates are removed from the list. Note: only the latest "+LIM.pageSize+" customers and "+LIM.pageSize+" records per table are loaded — older duplicates beyond that are not merged in this run. Search and run merge again if duplicates remain.","Merge")){releaseButton(md);return}
   try{
    const groups={};db.customers.filter(c=>!c.deleted&&phone10(c.phone).length===10)
     .forEach(c=>{(groups[phone10(c.phone)]=groups[phone10(c.phone)]||[]).push(c)});
@@ -1864,11 +2600,27 @@ function viewCustomers(){
    audit("merge","customers",String(merged),"duplicate mobile merge");
    if(LIVE)await refreshAdmin(merged+" duplicate customer(s) merged.");else{notice=merged+" duplicate customer(s) merged.";save();renderAdmin()}
   }catch(err){notice="Error: Merge failed ("+err.message+"). Nothing else was changed.";renderAdmin()}
+  finally{releaseButton(md)}
  };
- $("#custSearch").oninput=e=>{const q=e.target.value.toLowerCase();let shown=0;
+ let custSearchTimer2=null;
+ const applyCustFilter=()=>{const q=custSearchQ.toLowerCase();let shown=0;
   $$("[data-cust-search]").forEach(r=>{const ok=!q||r.dataset.custSearch.includes(q);r.style.display=ok?"":"none";if(ok)shown++});
-  $("#custNoResult").style.display=shown?"none":""};
- $("#custForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+  const nr=$("#custNoResult");if(nr)nr.style.display=shown?"none":""};
+ applyCustFilter();
+ $("#custSearch").oninput=e=>{custSearchQ=e.target.value;applyCustFilter();
+  if(!LIVE)return;clearTimeout(custSearchTimer2);
+  const term=sanitizeSearchQ(custSearchQ);if(term.length<2)return;
+  custSearchTimer2=setTimeout(async()=>{
+   try{
+    const rows=await window.KJ_API.list("customers",{select:"id,name,phone,address,public_token,deleted_at",
+     or:"(name.ilike.*"+term+"*,phone.ilike.*"+term+"*)",deleted_at:"is.null",order:"created_at.desc",limit:LIM.pageSize});
+    let added=false;
+    (rows||[]).forEach(r=>{if(!db.customers.some(c=>String(c.id)===String(r.id))){db.customers.unshift(mapCustomerRow(r));added=true}});
+    if(added&&adminTab==="customers"){renderAdmin();
+     const el=$("#custSearch");if(el){el.focus();el.setSelectionRange(el.value.length,el.value.length)}}
+   }catch(err){/* local search still works */}
+  },350)};
+ $("#custForm").onsubmit=async e=>{e.preventDefault();if(!beginSubmit(e.target))return;const f=Object.fromEntries(new FormData(e.target));
   f.name=String(f.name||"").trim();f.phone=phone10(f.phone);
   if(!f.name){notice="Error: Customer name is required.";renderAdmin();return}
   if(!validMobile(f.phone)){notice="Error: Enter a valid 10-digit mobile number.";renderAdmin();return}
@@ -1877,17 +2629,47 @@ function viewCustomers(){
   if(LIVE){try{await window.KJ_API.insert("customers",{name:f.name,phone:f.phone,address:f.address||null});
    audit("create","customer",f.name);await refreshAdmin("Customer added with private account link.")}catch(err){notice="Error: "+err.message;renderAdmin()}return}
   const c={id:uid("c"),...f,token:token(),deleted:false};db.customers.push(c);audit("create","customer",c.name);notice="Customer added with private account link.";save();renderAdmin()};
- $$("[data-copy]").forEach(b=>b.onclick=async()=>{const c=db.customers.find(x=>x.id===b.dataset.copy);await navigator.clipboard.writeText(customerLink(c));toast("Customer link copied")});
+ $$("[data-copy]").forEach(b=>b.onclick=()=>{const c=db.customers.find(x=>x.id===b.dataset.copy);if(c)copyText(customerLink(c),"Customer link copied")});
  $$("[data-ledger]").forEach(b=>b.onclick=()=>{const el=document.getElementById("ledger-"+b.dataset.ledger);if(el)el.classList.toggle("hidden")});
+ $$("[data-reset-link]").forEach(b=>b.onclick=async()=>{
+  if(!session||session.role!=="owner"){toast("Only the shop owner can reset a customer link.");return}
+  if(!beginButton(b))return;
+  const c=db.customers.find(x=>String(x.id)===String(b.dataset.resetLink));
+  if(!c){releaseButton(b);return}
+  if(!await confirmDialog("Reset private link for "+c.name+"?",
+   "The old account link will stop working immediately (revoked). A new private link will be created — send it to the customer on WhatsApp. Links do not expire automatically yet, so reset again anytime the phone is lost or the link is shared wrongly.",
+   "Reset Link")){releaseButton(b);return}
+  const fresh=token();
+  try{
+   // Rotate the token only: a token_expires_at column may not exist yet,
+   // so no expiry field is written here (rotation = revoke + reissue).
+   if(LIVE)await window.KJ_API.update("customers",c.id,{public_token:fresh});
+   c.token=fresh;
+   audit("rotate-token","customer",c.name,"private link reset/revoked by owner");
+   if(LIVE)await refreshAdmin("Private link reset for "+c.name+". Old link is revoked — copy/send the new link.");
+   else{notice="Private link reset for "+c.name+". Old link is revoked — copy/send the new link.";save();renderAdmin()}
+  }catch(err){notice="Error: Link could not be reset ("+err.message+"). Old link still works.";renderAdmin()}
+ });
+ $$("[data-restore-cust]").forEach(b=>b.onclick=async()=>{
+  if(!session||session.role!=="owner"){toast("Only the shop owner can restore a customer.");return}
+  if(!beginButton(b))return;
+  const c=db.customers.find(x=>String(x.id)===String(b.dataset.restoreCust));if(!c){releaseButton(b);return}
+  try{
+   if(LIVE)await window.KJ_API.restore("customers",c.id);
+   c.deleted=false;audit("restore","customer",c.name);
+   if(LIVE)await refreshAdmin("Customer "+c.name+" restored.");
+   else{notice="Customer "+c.name+" restored.";save();renderAdmin()}
+  }catch(err){notice="Error: Customer could not be restored ("+err.message+").";renderAdmin()}
+ });
  $$("[data-sendlink]").forEach(b=>b.onclick=async()=>{const c=db.customers.find(x=>x.id===b.dataset.sendlink);
   if(!validMobile(c.phone)){toast("Customer mobile number is missing or wrong");return}
   if(!await confirmDialog("Send WhatsApp to "+c.name+"?","Balance "+inr(customerBalance(c.id))+" with private account link will open in WhatsApp.","Open WhatsApp"))return;
   window.open(waLink(c.phone,`Namaste ${c.name}, your account with ${SHOP.name}: balance ${inr(customerBalance(c.id))}. View details: ${customerLink(c)}`),"_blank")});
- $$("[data-pay]").forEach(f=>f.onsubmit=async e=>{e.preventDefault();const fd=new FormData(f);
-  const amount=Number(fd.get("amount")),mode=fd.get("mode")||"cash",note=String(fd.get("note")||"").trim();
+ $$("[data-pay]").forEach(f=>f.onsubmit=async e=>{e.preventDefault();if(!beginSubmit(f))return;const fd=new FormData(f);
+  const amount=fin(fd.get("amount")),mode=fd.get("mode")||"cash",note=String(fd.get("note")||"").trim();
   const cust=db.customers.find(c=>c.id===f.dataset.pay),bal=cust?customerBalance(cust.id):0;
   if(!(amount>0)){notice="Error: Enter a valid payment amount.";renderAdmin();return}
-  if(amount>bal&&!await confirmDialog("Payment more than balance?","Balance is "+inr(bal)+" but payment is "+inr(amount)+". Continue only if this is an advance.","Receive Anyway"))return;
+  if(amount>bal&&!await confirmDialog("Payment more than balance?","Balance is "+inr(bal)+" but payment is "+inr(amount)+". Continue only if this is an advance.","Receive Anyway")){releaseSubmit(f);return}
   if(LIVE){try{await window.KJ_API.insert("payments",{customer_id:f.dataset.pay,amount,mode,note:note||"Khata received",
     created_by:window.KJ_API.session()&&window.KJ_API.session().user?window.KJ_API.session().user.id:null});
    audit("payment","customer",f.dataset.pay,inr(amount));await refreshAdmin("Payment received and khata updated.")}catch(err){notice="Error: "+err.message;renderAdmin()}return}
@@ -1957,7 +2739,7 @@ function viewSimple(kind){
   if(kind==="girvi"&&f.loan>10000000)return "Loan amount looks wrong. Please check.";
   return "";
  };
- $("#simpleForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+ $("#simpleForm").onsubmit=async e=>{e.preventDefault();if(!beginSubmit(e.target))return;const f=Object.fromEntries(new FormData(e.target));
   cfg.fields.forEach(x=>{if(x[2]==="number")f[x[0]]=Number(f[x[0]])||0;else f[x[0]]=String(f[x[0]]||"").trim()});
   if(f.phone)f.phone=phone10(f.phone);
   const err=validate(f);if(err){notice="Error: "+err;renderAdmin();return}
@@ -1969,20 +2751,20 @@ function viewSimple(kind){
      await window.KJ_API.insert(LIVE_TABLE[kind],row)}
     audit("create",kind,"");await refreshAdmin(cfg.title+" record added.")}catch(err2){notice="Error: "+err2.message;renderAdmin()}return}
   const rec={id:uid(kind),...f,deleted:false};db[cfg.key].push(rec);audit("create",kind,rec.id);notice=cfg.title+" record added.";save();renderAdmin()};
- $$("[data-instal]").forEach(b=>b.onclick=async()=>{const r=db.schemes.find(x=>x.id===b.dataset.instal);if(!r)return;
-  if(fin(r.paidMonths)>=11){toast("11 instalments already paid — shop adds 75% of the first instalment");return}
-  if(!await confirmDialog("Record instalment?","One instalment of "+inr(r.monthly)+" for "+r.customerName+" will be marked paid ("+(fin(r.paidMonths)+1)+" of 11).","Record"))return;
+ $$("[data-instal]").forEach(b=>b.onclick=async()=>{if(!beginButton(b))return;const r=db.schemes.find(x=>x.id===b.dataset.instal);if(!r){releaseButton(b);return}
+  if(fin(r.paidMonths)>=11){toast("11 instalments already paid — shop adds 75% of the first instalment");releaseButton(b);return}
+  if(!await confirmDialog("Record instalment?","One instalment of "+inr(r.monthly)+" for "+r.customerName+" will be marked paid ("+(fin(r.paidMonths)+1)+" of 11).","Record")){releaseButton(b);return}
   const next=new Date((r.nextDue||today())+"T00:00:00+05:30");next.setMonth(next.getMonth()+1);
   const patch={months_paid:fin(r.paidMonths)+1,next_due_date:istKey(next),
    status:fin(r.paidMonths)+1>=11?"completed":"active"};
   if(LIVE){try{await window.KJ_API.update("gold_schemes",r.id,patch);audit("instalment","scheme",r.id);await refreshAdmin("Instalment recorded.")}catch(err){notice="Error: "+err.message;renderAdmin()}return}
   r.paidMonths=patch.months_paid;r.nextDue=patch.next_due_date;r.status=patch.status;
   audit("instalment","scheme",r.id);notice="Instalment recorded.";save();renderAdmin()});
- $$("[data-d]").forEach(b=>b.onclick=async()=>{const r=list.find(x=>x.id===b.dataset.d);
-  if(!await confirmDialog("Delete this record?","It will be removed from the list. Restore is available with Show deleted.","Delete"))return;
+ $$("[data-d]").forEach(b=>b.onclick=async()=>{if(!beginButton(b))return;const r=list.find(x=>x.id===b.dataset.d);
+  if(!await confirmDialog("Delete this record?","It will be removed from the list. Restore is available with Show deleted.","Delete")){releaseButton(b);return}
   if(LIVE){try{await window.KJ_API.softDelete(LIVE_TABLE[kind],r.id);audit("soft-delete",kind,r.id);await refreshAdmin("Record deleted. Restore is available.")}catch(err){notice="Error: "+err.message;renderAdmin()}return}
   const rec=db[cfg.key].find(x=>x.id===r.id);rec.deleted=true;audit("soft-delete",kind,r.id);notice="Record deleted. Restore is available.";save();renderAdmin()});
- $$("[data-r]").forEach(b=>b.onclick=async()=>{const r=list.find(x=>x.id===b.dataset.r);
+ $$("[data-r]").forEach(b=>b.onclick=async()=>{if(!beginButton(b))return;const r=list.find(x=>x.id===b.dataset.r);
   if(LIVE){try{await window.KJ_API.restore(LIVE_TABLE[kind],r.id);audit("restore",kind,r.id);await refreshAdmin("Record restored.")}catch(err){notice="Error: "+err.message;renderAdmin()}return}
   const rec=db[cfg.key].find(x=>x.id===r.id);rec.deleted=false;audit("restore",kind,r.id);notice="Record restored.";save();renderAdmin()});
 }
@@ -1997,7 +2779,7 @@ function viewAlerts(){
  db.stock.filter(s=>!s.deleted&&s.qty<=2).forEach(s=>alerts.push({scope:"shop",icon:"stock",tone:"amber",type:"Low Stock (Shop Only)",who:SHOP.owner,phone:SHOP.whatsapp,msg:`Low stock alert: ${s.name} only ${s.qty} left.`}));
  alerts.push({scope:"shop",icon:"reports",tone:"gold",type:"Daily Rate (Shop Only)",who:SHOP.owner,phone:SHOP.whatsapp,msg:`Today's rates — 24K ${inr(db.rates.k24)}/g, 22K ${inr(db.rates.k22)}/g, 18K ${inr(db.rates.k18)}/g, Silver ${inr(db.rates.silver)}/g.`});
  $("#adminView").innerHTML=head("Alerts & Reminders","Khata dues, scheme instalments due within 7 days, girvi dues, ready orders and low stock. Preview the exact message, confirm, then send on WhatsApp.","Alerts & WhatsApp",`<span class="badge ok">Click-to-chat: Free</span>`)+
- `<div class="chips" id="alertChips">${[["all","All alerts"],["customer","Send to customers"],["shop","Shop only"]].map((c,i)=>`<button class="chip ${i===0?"active":""}" data-scope="${c[0]}">${c[1]}</button>`).join("")}</div>
+ `<div class="chips" id="alertChips">${[["all","All alerts"],["customer","Send to customers"],["shop","Shop only"]].map((c,i)=>`<button type="button" class="chip ${i===0?"active":""}" data-scope="${c[0]}" aria-pressed="${i===0?"true":"false"}">${c[1]}</button>`).join("")}</div>
  <div class="billing-grid"><div>${alerts.map((a,i)=>`<div class="alert-card ${i===0?"selected":""}" data-alert="${i}" data-scope="${a.scope}">
  <div class="alert-ic ${a.tone}">${icon(a.icon)}</div><div class="grow"><b class="title">${esc(a.type)} · ${esc(a.who)}</b><p>${esc(a.msg)}</p></div>
  <div class="btns"><button class="btn small whatsapp" data-send-alert="${i}">Send on WhatsApp</button></div></div>`).join("")||'<p class="muted">No alerts right now.</p>'}</div>
@@ -2010,7 +2792,7 @@ function viewAlerts(){
   if(!validMobile(a.phone)){toast("Mobile number is missing or wrong for "+a.who);return}
   if(!await confirmDialog("Send WhatsApp to "+a.who+"?",a.msg,"Open WhatsApp"))return;
   window.open(waLink(a.phone,a.msg),"_blank")});
- $$("#alertChips .chip").forEach(ch=>ch.onclick=()=>{$$("#alertChips .chip").forEach(x=>x.classList.remove("active"));ch.classList.add("active");
+ $$("#alertChips .chip").forEach(ch=>ch.onclick=()=>{$$("#alertChips .chip").forEach(x=>{x.classList.remove("active");x.setAttribute("aria-pressed","false")});ch.classList.add("active");ch.setAttribute("aria-pressed","true");
   $$("[data-alert]").forEach(card=>card.style.display=(ch.dataset.scope==="all"||card.dataset.scope===ch.dataset.scope)?"":"none")});
 }
 function download(name,content,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
@@ -2055,7 +2837,7 @@ function viewCashbook(){
  <h3>Saved estimates</h3>
  <div class="table-wrap"><table><tr><th>Estimate</th><th>Date</th><th>Customer</th><th>Mobile</th><th>Total</th><th>Status</th></tr>
  ${estimates.map(x=>`<tr><td>${esc(x.no||"-")}</td><td>${esc(x.date?fmtDateIST(x.date):"-")}</td><td>${esc(x.customerName||"-")}</td><td>${esc(x.phone||"-")}</td><td class="num">${inr(x.total)}</td><td>${esc(statusLabel(x.status||"open"))}</td></tr>`).join("")||'<tr><td colspan="6">No saved estimates yet.</td></tr>'}</table></div>`;
- $("#cashForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+ $("#cashForm").onsubmit=async e=>{e.preventDefault();if(!beginSubmit(e.target))return;const f=Object.fromEntries(new FormData(e.target));
   const amount=Number(f.amount)||0;
   if(!(amount>0)){notice="Error: Enter a cash amount greater than zero.";renderAdmin();return}
   if(amount>10000000){notice="Error: Amount looks wrong. Please check.";renderAdmin();return}
@@ -2064,92 +2846,216 @@ function viewCashbook(){
    catch(err){notice="Error: "+err.message+" (if this says permission denied, run database/05_perf_policies.sql in Supabase)";renderAdmin()}return}
   db.cashbook.unshift({id:uid("cash"),date:row.entry_date,kind:row.kind,amount:row.amount,mode:row.mode,note:row.note||""});
   audit("create","cashbook","");notice="Cash entry added.";save();renderAdmin()};
- $$("[data-cash-del]").forEach(b=>b.onclick=async()=>{
-  if(!await confirmDialog("Delete this cash entry?","It will be removed from the cash book totals.","Delete"))return;
+ $$("[data-cash-del]").forEach(b=>b.onclick=async()=>{if(!beginButton(b))return;
+  if(!await confirmDialog("Delete this cash entry?","It will be removed from the cash book totals.","Delete")){releaseButton(b);return}
   if(LIVE){try{await window.KJ_API.softDelete("cash_book",b.dataset.cashDel);audit("soft-delete","cashbook",b.dataset.cashDel);await refreshAdmin("Cash entry deleted.")}
    catch(err){notice="Error: "+err.message;renderAdmin()}return}
   db.cashbook=db.cashbook.filter(x=>String(x.id)!==String(b.dataset.cashDel));notice="Cash entry deleted.";save();renderAdmin()});
 }
 
+let reportItemsKey="",reportItemsLoading=false;
 function viewReports(){
+ if(!session||session.role!=="owner"){$("#adminView").innerHTML=head("Reports","Reports, backup and exports are owner-only.","Reports");return}
  const allInv=db.invoices.filter(i=>!i.deleted);
  let from="",to="";
+ const owner=!!(session&&session.role==="owner");
+ // HSN report needs items for ALL loaded bills, not only the latest 10
+ // whose items arrive with the dashboard. Page through invoice_items
+ // (50-row pages) once per Reports open; failures keep the note visible.
+ const ensureReportItems=async()=>{
+  if(!LIVE||reportItemsLoading)return;
+  const ids=allInv.filter(i=>isUuid(i.id)).map(i=>i.id);
+  const key=ids.join(",");
+  if(!ids.length||key===reportItemsKey)return;
+  reportItemsLoading=true;
+  try{
+   const api=window.KJ_API,byInv={};
+   for(let offset=0;offset<2000;offset+=LIM.pageSize){
+    let rows;
+    try{rows=await api.list("invoice_items",{select:"invoice_id,stock_item_id,description,hsn,qty,rate,weight_grams,purity,making_charge,making_percent,wastage_percent,wastage_charge,hallmark_charge,gst_percent,amount,huid",
+      invoice_id:"in.("+ids.join(",")+")",order:"invoice_id.asc",offset,limit:LIM.pageSize})}
+    catch(e){rows=await api.list("invoice_items",{select:"invoice_id,stock_item_id,description,hsn,qty,rate,weight_grams,purity,making_charge,gst_percent,amount",
+      invoice_id:"in.("+ids.join(",")+")",offset,limit:LIM.pageSize})}
+    (rows||[]).forEach(x=>{(byInv[x.invoice_id]=byInv[x.invoice_id]||[]).push({
+     stockId:x.stock_item_id||"",description:x.description,hsn:x.hsn,qty:num(x.qty),rate:num(x.rate),
+     gst:num(x.gst_percent),weight:x.weight_grams||"",purity:x.purity||"",making:num(x.making_charge),
+     makingPct:num(x.making_percent),wastagePct:num(x.wastage_percent),wastage:num(x.wastage_charge),
+     hallmark:num(x.hallmark_charge),huid:x.huid||"",amount:num(x.amount)})});
+    if(!rows||rows.length<LIM.pageSize)break;
+   }
+   allInv.forEach(i=>{if(byInv[i.id])i.items=byInv[i.id]});
+   reportItemsKey=key;
+  }catch(e){/* HSN note below tells the user items are partial */}
+  reportItemsLoading=false;
+  if(adminTab==="reports"&&location.hash.startsWith("#/admin"))render();
+ };
  const render=()=>{
   const inv=allInv.filter(i=>(!from||i.date>=from)&&(!to||i.date<=to));
-  const gst=inv.reduce((a,i)=>a+fin(i.cgst)+fin(i.sgst),0);
-  const cgst=inv.reduce((a,i)=>a+fin(i.cgst),0),sgst=inv.reduce((a,i)=>a+fin(i.sgst),0);
-  const hsnMap={};inv.forEach(i=>(i.items||[]).forEach(x=>{const h=x.hsn||"7113";
-   hsnMap[h]=hsnMap[h]||{taxable:0,gst:0};hsnMap[h].taxable+=fin(x.amount);
-   hsnMap[h].gst+=fin(x.amount)*fin(x.gst)/100}));
+  const gst=round2(inv.reduce((a,i)=>a+fin(i.cgst)+fin(i.sgst),0));
+  const cgst=round2(inv.reduce((a,i)=>a+fin(i.cgst),0)),sgst=round2(inv.reduce((a,i)=>a+fin(i.sgst),0));
+  // HSN: discount allocated pro-rata per item; exchange/voucher lines are
+  // excluded entirely (they reduce payable, never taxable/GST).
+  const hsnMap={};let billsWithItems=0;
+  inv.forEach(i=>{
+   const raw=i.items||[];
+   const pos=raw.filter(x=>fin(x.amount)>=0&&x.category!=="discount"&&x.category!=="exchange"&&x.category!=="voucher");
+   if(pos.length)billsWithItems++;
+   const sub=pos.reduce((a,x)=>a+fin(x.amount),0);
+   let discount=raw.filter(x=>x.category==="discount"||(fin(x.amount)<0&&!/old gold/i.test(x.description||"")))
+    .reduce((a,x)=>a+Math.abs(fin(x.amount)),0);
+   if(!discount&&fin(i.discount)>0)discount=fin(i.discount);
+   if(!discount&&sub>0&&fin(i.taxable)>0&&sub-fin(i.taxable)>0.009)discount=round2(sub-fin(i.taxable));
+   const factor=sub>0?Math.max(0,sub-discount)/sub:0;
+   pos.forEach(x=>{const h=x.hsn||"7113";
+    hsnMap[h]=hsnMap[h]||{taxable:0,gst:0};
+    const taxable=round2(fin(x.amount)*factor);
+    hsnMap[h].taxable=round2(hsnMap[h].taxable+taxable);
+    hsnMap[h].gst=round2(hsnMap[h].gst+round2(taxable*fin(x.gst)/100))});
+  });
   const modeMap={};db.payments.filter(x=>(!from||x.date>=from)&&(!to||x.date<=to))
-   .forEach(x=>{const m=String(x.mode||"other").toLowerCase();modeMap[m]=(modeMap[m]||0)+fin(x.amount)});
+   .forEach(x=>{const m=String(x.mode||"other").toLowerCase();modeMap[m]=round2((modeMap[m]||0)+fin(x.amount))});
+  const queue=db.offlineQueue||[];
   $("#adminView").innerHTML=head("Day Book, GST & Stock Value","Sales, GST, HSN summary, payment collection and khata for the selected dates (latest "+LIM.pageSize+" bills loaded).","Reports")+`
   <div class="card"><h3 style="margin-top:0">Date filter</h3><div class="form">
   <div class="field"><label>From</label><input type="date" id="repFrom" value="${from}"></div>
   <div class="field"><label>To</label><input type="date" id="repTo" value="${to}"></div></div>
   <div class="toolbar"><button class="btn gold" id="repApply">Apply</button>
   <button class="btn" id="repClear">Clear</button>
-  <span class="muted small">${inv.length} bill(s) in selected period</span></div></div>
+  <span class="muted small">${inv.length} bill(s) in selected period (from latest ${LIM.pageSize} bills loaded)</span></div></div>
   <div class="kpis" style="margin-top:16px">
-  <div class="kpi"><small>Total Sales</small><div class="v num">${inr(inv.reduce((a,i)=>a+fin(i.total),0))}</div></div>
-  <div class="kpi"><small>GST Collected</small><div class="v num">${inr(gst)}</div><p>CGST ${inr(cgst)} · SGST ${inr(sgst)}</p></div>
-  <div class="kpi"><small>Taxable Value</small><div class="v num">${inr(inv.reduce((a,i)=>a+fin(i.taxable),0))}</div></div>
-  <div class="kpi"><small>Khata Outstanding</small><div class="v num">${inr(db.customers.filter(c=>!c.deleted).reduce((a,c)=>a+customerBalance(c.id),0))}</div></div>
-  <div class="kpi"><small>Stock Value</small><div class="v num">${inr(db.stock.filter(s=>!s.deleted).reduce((a,s)=>a+fin(s.rate)*fin(s.qty),0))}</div><p>${db.stock.filter(s=>!s.deleted).length} items</p></div>
-  <div class="kpi"><small>Offline Queue</small><div class="v num">${db.offlineQueue.length}</div><p>${navigator.onLine?"Online":"Offline"}</p></div></div>
+  <div class="kpi"><small>Total Sales (latest ${LIM.pageSize} bills)</small><div class="v num">${inr(inv.reduce((a,i)=>a+fin(i.total),0))}</div></div>
+  <div class="kpi"><small>GST Collected (latest ${LIM.pageSize} bills)</small><div class="v num">${inr(gst)}</div><p>CGST ${inr(cgst)} · SGST ${inr(sgst)}</p></div>
+  <div class="kpi"><small>Taxable Value (latest ${LIM.pageSize} bills)</small><div class="v num">${inr(inv.reduce((a,i)=>a+fin(i.taxable),0))}</div></div>
+  <div class="kpi"><small>Khata Outstanding (current)</small><div class="v num">${inr(db.customers.filter(c=>!c.deleted).reduce((a,c)=>a+customerBalance(c.id),0))}</div><p>latest ${LIM.pageSize} customers loaded</p></div>
+  <div class="kpi"><small>Stock Value (current)</small><div class="v num">${inr(db.stock.filter(s=>!s.deleted).reduce((a,s)=>a+fin(s.rate)*fin(s.qty),0))}</div><p>${db.stock.filter(s=>!s.deleted).length} items (latest ${LIM.pageSize} loaded)</p></div>
+  <div class="kpi"><small>Offline Queue</small><div class="v num">${queue.length}</div><p>${navigator.onLine?"Online":"Offline"} · sync before logout</p></div></div>
   <div class="grid" style="margin-top:16px">
   <div class="card"><h3 style="margin-top:0">GST / HSN summary (for CA)</h3>
-  ${Object.entries(hsnMap).map(([h,v])=>`<div class="rate-row"><span>HSN ${esc(h)}</span><b class="num">Taxable ${inr(v.taxable)} · GST ${inr(v.gst)}</b></div>`).join("")||'<p class="muted">No item details in loaded bills. Open a bill preview to load its items.</p>'}
+  <p class="muted small">Items loaded for ${billsWithItems} of ${inv.length} bill(s) in period${reportItemsLoading?" — loading remaining bill items…":""}. Discount allocated per HSN; old-gold exchange/voucher excluded.</p>
+  ${Object.entries(hsnMap).map(([h,v])=>`<div class="rate-row"><span>HSN ${esc(h)}</span><b class="num">Taxable ${inr(v.taxable)} · GST ${inr(v.gst)}</b></div>`).join("")||'<p class="muted">No item details in loaded bills yet.</p>'}
   <div class="rate-row"><span>CGST total</span><b class="num">${inr(cgst)}</b></div>
   <div class="rate-row"><span>SGST total</span><b class="num">${inr(sgst)}</b></div></div>
   <div class="card"><h3 style="margin-top:0">Collection by payment mode</h3>
+  <p class="muted small">From latest ${LIM.pageSize} payments loaded.</p>
   ${Object.entries(modeMap).map(([m,v])=>`<div class="rate-row"><span>${esc(statusLabel(m))}</span><b class="num">${inr(v)}</b></div>`).join("")||'<p class="muted">No payments in selected period.</p>'}</div></div>
-  <div class="card" style="margin-top:16px"><h3>Backup & Restore</h3><p class="muted">Download a full compressed backup file and keep it in the owner's Google Drive. Live restore is developer-assisted to protect shop data.</p>
-  <div class="toolbar"><button class="btn" id="backupBtn">Download Backup (JSON)</button>
+  <div class="card" style="margin-top:16px"><h3>Offline Queue (${queue.length})</h3>
+  ${queue.length?queue.map((q,qi)=>{const qi2=q.payload&&q.payload.invoice;
+    return `<div class="rate-row"><span>${esc(qi2?qi2.no+" · "+(qi2.customerName||"")+" · "+inr(qi2.total):"Queued bill")} <span class="muted small">${esc(q.at?fmtDateTimeIST(q.at):"")}${q.attempts?" · attempts "+q.attempts:""}${q.lastError?" · last error: "+esc(q.lastError):""}</span></span>
+    <span><button class="btn small" data-queue-retry="${qi}">Retry</button> <button class="btn small danger" data-queue-remove="${qi}">Remove</button></span></div>`}).join("")
+   :'<p class="muted">No offline bills waiting. Bills saved without internet appear here until synced. The queue is cleared on logout, so sync before logging out.</p>'}
+  <div class="toolbar"><button class="btn gold" id="syncBtn">Sync Offline Queue (${queue.length})</button></div></div>
+  <div class="card" style="margin-top:16px"><h3>Backup & Restore</h3><p class="muted">Download a full compressed backup file and keep it in the owner's Google Drive. Backup is owner-only. Live restore is developer-assisted to protect shop data.</p>
+  <div class="toolbar"><button class="btn" id="backupBtn" ${owner?"":"disabled title=\"Owner only\""}>Download Backup (JSON)${owner?"":" — Owner Only"}</button>
   <label class="btn">Restore Backup<input id="restoreFile" type="file" accept="application/json,.gz" hidden></label>
   <button class="btn" id="csvBtn">Export Bills CSV</button>
-  <button class="btn" id="gstCsvBtn">Export GST CSV</button>
-  <button class="btn" id="syncBtn">Sync Offline Queue (${db.offlineQueue.length})</button></div></div>
+  <button class="btn" id="gstCsvBtn">Export GST CSV</button></div></div>
   <h3>Day book — bills</h3>${invoiceTable([...inv].reverse().slice(0,LIM.pageSize))}
   <h3>Audit Trail (latest)</h3><div class="table-wrap"><table><tr><th>Time (IST)</th><th>By</th><th>Action</th><th>Entity</th><th>Detail</th></tr>
-  ${db.audit.slice(0,30).map(a=>`<tr><td>${esc(fmtDateTimeIST(a.at))}</td><td>${esc(a.by||session.name)}</td><td>${esc(a.action)}</td><td>${esc(a.entity)} ${esc(a.id||"")}</td><td>${esc(a.detail||"")}</td></tr>`).join("")||'<tr><td colspan="5">No audit entries yet.</td></tr>'}</table></div>`;
+  ${db.audit.slice(0,30).map(a=>`<tr><td>${esc(fmtDateTimeIST(a.at))}</td><td>${esc(a.by||"—")}</td><td>${esc(a.action)}</td><td>${esc(a.entity)} ${esc(a.id||"")}</td><td>${esc(a.detail||"")}</td></tr>`).join("")||'<tr><td colspan="5">No audit entries yet.</td></tr>'}</table></div>`;
   bindInvoiceActions();enhanceTables($("#adminView"));
   $("#repApply").onclick=()=>{from=$("#repFrom").value;to=$("#repTo").value;render()};
   $("#repClear").onclick=()=>{from="";to="";render()};
-  $("#backupBtn").onclick=async()=>{
+  const syncQueue=async(onlyIndex)=>{
+   if(!navigator.onLine){notice="Error: Still offline. Queue is safe on this device.";renderAdmin();return}
+   if(!LIVE){const n=db.offlineQueue.length;db.offlineQueue=[];audit("sync","offline-queue",String(n));
+    notice=n?`Synced ${n} offline bill(s).`:"Offline queue is empty.";save();renderAdmin();return}
+   let done=0;const remaining=[];
+   for(let qi=0;qi<db.offlineQueue.length;qi++){
+    const q=db.offlineQueue[qi];
+    if(onlyIndex!=null&&qi!==onlyIndex){remaining.push(q);continue}
+    if(!q.payload){remaining.push({...q,lastError:"Queue entry has no bill payload — remove it only after checking."});continue}
+    try{await pushInvoice(q.payload);done++} // 409 renumbers inside; never counted done-and-dropped
+    catch(err){remaining.push({...q,attempts:(q.attempts||0)+1,lastError:err.message||"sync failed"})}
+   }
+   db.offlineQueue=remaining;save();audit("sync","offline-queue",String(done));
+   await refreshAdmin(done?`Synced ${done} offline bill(s). ${remaining.length} still in queue.`:
+    remaining.length?`No bill synced. ${remaining.length} still in queue — see last error below each bill.`:"Offline queue is empty.");
+  };
+  $("#syncBtn").onclick=e=>{if(!beginButton(e.currentTarget))return;syncQueue(null)};
+  $$("[data-queue-retry]").forEach(b=>b.onclick=()=>{if(!beginButton(b))return;syncQueue(+b.dataset.queueRetry)});
+  $$("[data-queue-remove]").forEach(b=>b.onclick=async()=>{
+   const q=db.offlineQueue[+b.dataset.queueRemove];if(!q)return;
+   const qi2=q.payload&&q.payload.invoice;
+   if(!await confirmDialog("Remove queued bill?",
+    (qi2?qi2.no+" ("+inr(qi2.total)+") ":"This bill ")+"has not reached the server. Removing it deletes the local bill and restores stock/khata on this device. Only do this if the bill was entered by mistake.","Remove Bill"))return;
+   db.offlineQueue.splice(+b.dataset.queueRemove,1);
+   if(qi2){
+    const local=db.invoices.find(i=>i.offlineId===q.offlineId||i.no===qi2.no);
+    if(local){local.deleted=true;
+     billStockRestore(local).forEach(r=>{const st=db.stock.find(x=>x.id===r.stockId);if(st)st.qty+=r.qty});
+     db.payments=db.payments.filter(x=>!(x.invoiceNo===local.no&&x.customerId===local.customerId));
+    }
+   }
+   audit("soft-delete","invoice",qi2?qi2.no:"","offline queue entry removed before sync");
+   save();notice="Queued bill removed. Stock and khata restored on this device.";renderAdmin();
+  });
+  $("#backupBtn").onclick=async e=>{
+   if(!owner){toast("Backup is owner-only.");return}
+   if(!beginButton(e.currentTarget))return;
    let payload=db;
-   if(LIVE){try{notice="Preparing backup…";renderAdmin();const api=window.KJ_API;
-    payload={exportedAt:new Date().toISOString(),shop:SHOP.name,
-     customers:await api.exportTable("customers","id,name,phone,address,created_at,deleted_at"),
-     stock_items:await api.exportTable("stock_items","id,sku,name,category,purity,huid,hsn,weight_grams,qty,rate,gst_percent,deleted_at"),
-     invoices:await api.exportTable("invoices","id,invoice_no,customer_id,customer_name,customer_phone,taxable_amount,cgst_amount,sgst_amount,grand_total,amount_paid,payment_mode,status,created_at,deleted_at"),
-     invoice_items:await api.exportTable("invoice_items","id,invoice_id,description,hsn,qty,rate,gst_percent,amount"),
-     payments:await api.exportTable("payments","id,customer_id,invoice_id,amount,mode,note,created_at,deleted_at"),
-     girvi:await api.exportTable("girvi","id,customer_name,item_description,weight_grams,loan_amount,interest_percent_monthly,due_date,status,deleted_at"),
-     gold_schemes:await api.exportTable("gold_schemes","id,customer_name,monthly_amount,months_total,months_paid,next_due_date,status,deleted_at")};
-    notice="Backup downloaded."}catch(err){notice="Error: Backup failed ("+err.message+").";renderAdmin();return}}
+   if(LIVE){
+    notice="Preparing backup…";renderAdmin();const api=window.KJ_API;
+    // All tables, all known columns. Tables without created_at order by id.
+    // A missing column (schema drift) falls back to select=* for that table.
+    const TABLES=[
+     ["profiles","id,full_name,role,created_at","created_at.asc"],
+     ["shop_settings","id,shop_name,owner_name,address,gstin,whatsapp,mobile2,rate_24k,rate_22k,rate_18k,rate_silver,rate_updated_at,updated_at,timing","id.asc"],
+     ["customers","id,name,phone,address,public_token,created_at,deleted_at","created_at.asc"],
+     ["stock_items","id,sku,name,category,purity,huid,hsn,weight_grams,qty,rate,gst_percent,making_percent,wastage_percent,cost_price,supplier,location,photo_url,photo_thumb_url,public_visible,created_at,deleted_at","created_at.asc"],
+     ["invoices","id,invoice_no,customer_id,customer_name,customer_phone,customer_address,taxable_amount,cgst_amount,sgst_amount,round_off,grand_total,amount_paid,balance_due,payment_mode,status,due_date,client_offline_id,created_by,created_at,deleted_at","created_at.asc"],
+     ["invoice_items","id,invoice_id,stock_item_id,description,hsn,qty,rate,weight_grams,purity,making_charge,making_percent,wastage_percent,wastage_charge,hallmark_charge,gst_percent,amount,huid","id.asc"],
+     ["payments","id,customer_id,invoice_id,amount,mode,note,created_by,created_at,deleted_at","created_at.asc"],
+     ["girvi","id,customer_id,customer_name,phone,item_description,packet_no,purity,weight_grams,loan_amount,interest_percent_monthly,start_date,due_date,status,created_at,deleted_at","created_at.asc"],
+     ["gold_schemes","id,customer_id,customer_name,phone,monthly_amount,months_total,months_paid,start_date,next_due_date,status,created_at,deleted_at","created_at.asc"],
+     ["karigar_jobs","id,karigar_name,work_description,purity,weight_given_grams,weight_received_grams,wastage_percent,making_amount,due_date,status,created_at,deleted_at","created_at.asc"],
+     ["orders_repairs","id,customer_id,customer_name,phone,item_description,order_type,item_weight_grams,advance_amount,estimated_amount,due_date,status,created_at,deleted_at","created_at.asc"],
+     ["estimates","id,estimate_no,customer_name,phone,total,payload,status,created_at,deleted_at","created_at.asc"],
+     ["old_gold_vouchers","id,voucher_no,customer_id,customer_name,weight_grams,rate,amount,balance,status,redeemed_invoice_id,created_at,deleted_at","created_at.asc"],
+     ["cash_book","id,entry_date,kind,amount,mode,note,created_at,deleted_at","created_at.asc"],
+     ["audit_log","id,actor,action,entity,entity_id,detail,created_at","created_at.asc"]];
+    const exportAll=async(table,select,order)=>{
+     const rows=[];let sel=select;
+     for(let offset=0;;offset+=LIM.pageSize){
+      let page;
+      try{page=await api.list(table,{select:sel,order,offset,limit:LIM.pageSize})}
+      catch(e){if(sel==="*")throw e;sel="*";offset-=LIM.pageSize;continue}
+      rows.push.apply(rows,page||[]);
+      if(!page||page.length<LIM.pageSize)break;
+      if(rows.length>=20000)return {rows,truncated:true};
+     }
+     return {rows,truncated:false};
+    };
+    try{
+     payload={exportedAt:new Date().toISOString(),shop:SHOP.name,tables:{},warnings:[]};
+     for(const [table,select,order] of TABLES){
+      try{
+       const out=await exportAll(table,select,order);
+       payload.tables[table]=out.rows;
+       payload[table]=out.rows;
+       if(out.truncated)payload.warnings.push(table+" truncated at 20000 rows — export in parts.");
+      }catch(err){payload.tables[table]=[];payload[table]=[];
+       payload.warnings.push(table+" could not be exported: "+err.message)}
+     }
+     const failed=payload.warnings.length;
+     notice=failed?"Backup downloaded with warnings: "+payload.warnings.join(" "):"Backup downloaded (all tables).";
+     if(failed)toast("Backup has warnings — check the file before relying on it");
+    }catch(err){notice="Error: Backup failed ("+err.message+").";renderAdmin();return}
+   }
    const raw=JSON.stringify(payload);
-   audit("backup","database","json-gzip");
+   audit("export","backup","json-gzip","backup exported");
    if(window.CompressionStream){try{const stream=new Blob([raw]).stream().pipeThrough(new CompressionStream("gzip"));
     const blob=await new Response(stream).blob();
     const a=document.createElement("a");a.href=URL.createObjectURL(blob);
     a.download="kanhaiya-jewellers-backup-"+today()+".json.gz";a.click();
-    setTimeout(()=>URL.revokeObjectURL(a.href),1000);return}catch(e){}}
-   download("kanhaiya-jewellers-backup-"+today()+".json",raw,"application/json")};
-  const csv=rows=>rows.map(r=>r.map(x=>`"${String(x??"").replaceAll('"','""')}"`).join(",")).join("\n");
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);renderAdmin();return}catch(e){}}
+   download("kanhaiya-jewellers-backup-"+today()+".json",raw,"application/json");renderAdmin()};
+  const csv=rows=>rows.map(r=>r.map(x=>`"${String(csvCell(x)??"").replaceAll('"','""')}"`).join(",")).join("\n");
   $("#csvBtn").onclick=()=>{const rows=[["Bill No","Date","Customer","Mobile","Taxable","CGST","SGST","Total","Paid","Balance"],
     ...inv.map(i=>[i.no,i.date,i.customerName,i.phone||"",i.taxable,i.cgst,i.sgst,i.total,i.paid,Math.max(0,fin(i.total)-fin(i.paid))])];
-   download("bills.csv",csv(rows),"text/csv")};
+   audit("export","bills-csv",String(inv.length),"bills CSV exported");download("bills.csv",csv(rows),"text/csv")};
   $("#gstCsvBtn").onclick=()=>{const rows=[["HSN","Taxable","GST"],["CGST total","",cgst],["SGST total","",sgst],
     ...Object.entries(hsnMap).map(([h,v])=>[h,round2(v.taxable),round2(v.gst)])];
-   download("gst-summary.csv",csv(rows),"text/csv")};
-  $("#syncBtn").onclick=async()=>{if(!navigator.onLine){notice="Error: Still offline. Queue is safe on this device.";renderAdmin();return}
-   if(LIVE){let done=0;const remaining=[];
-    for(const q of db.offlineQueue){try{await pushInvoice(q.payload);done++}catch(err){
-      if(err.status===409){done++}else remaining.push(q)}}
-    db.offlineQueue=remaining;save();audit("sync","offline-queue",String(done));
-    await refreshAdmin(done?`Synced ${done} offline bill(s).`:"Offline queue is empty.");return}
-   const n=db.offlineQueue.length;db.offlineQueue=[];audit("sync","offline-queue",String(n));notice=n?`Synced ${n} offline bill(s).`:"Offline queue is empty.";save();renderAdmin()};
+   audit("export","gst-csv","","GST CSV exported");download("gst-summary.csv",csv(rows),"text/csv")};
   $("#restoreFile").onchange=async e=>{if(LIVE){notice="Error: Live restore is done by the developer to protect shop data. Backup download works normally.";renderAdmin();return}
    if(!await confirmDialog("Restore backup?","Current demo data on this device will be replaced by the backup file.","Restore"))return;
    try{const file=e.target.files[0];let text;
@@ -2157,9 +3063,11 @@ function viewReports(){
     text=await new Response(file.stream().pipeThrough(new DecompressionStream("gzip"))).text();
    }else text=await file.text();
    const restored=JSON.parse(text);
-   if(!restored.customers||!restored.invoices)throw new Error("bad backup");db=restored;save();audit("restore","database","json");notice="Backup restored successfully."}catch(err){notice="Error: This backup file is not valid."}renderAdmin()};
+   const data=restored.tables?{customers:restored.tables.customers,invoices:restored.tables.invoices}:restored;
+   if(!data.customers||!data.invoices)throw new Error("bad backup");db=restored.customers?restored:{...emptyDb(),customers:data.customers,invoices:data.invoices};save();audit("restore","database","json");notice="Backup restored successfully."}catch(err){notice="Error: This backup file is not valid."}renderAdmin()};
  };
  render();
+ ensureReportItems();
 }
 function viewPortfolio(){
  const list=db.stock.filter(x=>!x.deleted).slice(0,LIM.pageSize);
@@ -2172,11 +3080,11 @@ function viewPortfolio(){
  <td><span class="badge ${x.publicVisible?"ok":"warn"}">${x.publicVisible?"Shown":"Hidden"}</span></td>
  <td><button class="btn small" data-portfolio="${x.id}">${x.publicVisible?"Hide":"Show"}</button></td></tr>`).join("")||'<tr><td colspan="7">No stock items yet. Add them in Stock & Tags first.</td></tr>'}</table></div></div>
  <div class="grid" style="margin-top:16px">
- <div class="card"><h3 style="margin-top:0">Enquiries</h3><p class="muted">Website enquiries arrive on the shop WhatsApp (${SHOP.whatsapp}).</p>
+ <div class="card"><h3 style="margin-top:0">Enquiries</h3><p class="muted">Website enquiries arrive on the shop WhatsApp (${esc(SHOP.whatsapp)}).</p>
  <a class="btn whatsapp" target="_blank" rel="noopener" href="${waLink(SHOP.whatsapp,"Namaste, website enquiry check.")}">Open Shop WhatsApp</a></div>
- <div class="card"><h3 style="margin-top:0">Website settings</h3><p class="muted">WhatsApp number (public): <strong>${SHOP.whatsapp}</strong><br>Timing: <strong>${esc(SHOP.timing)}</strong><br>Today's 22K rate: <strong class="num">${db.rates.k22?inr(db.rates.k22)+" / g":"Not set"}</strong></p>
- <button class="btn gold" onclick="document.querySelector('[data-tab=settings]').click()">Update in Settings</button></div></div>`;
- $$("[data-portfolio]").forEach(b=>b.onclick=async()=>{const x=db.stock.find(v=>v.id===b.dataset.portfolio);if(!x)return;
+ <div class="card"><h3 style="margin-top:0">Website settings</h3><p class="muted">WhatsApp number (public): <strong>${esc(SHOP.whatsapp)}</strong><br>Timing: <strong>${esc(SHOP.timing)}</strong><br>Today's 22K rate: <strong class="num">${db.rates.k22?inr(db.rates.k22)+" / g":"Not set"}</strong></p>
+ ${session.role==="owner"?`<button class="btn gold" onclick="document.querySelector('[data-tab=settings]').click()">Update in Settings</button>`:""}</div></div>`;
+ $$("[data-portfolio]").forEach(b=>b.onclick=async()=>{if(!beginButton(b))return;const x=db.stock.find(v=>v.id===b.dataset.portfolio);if(!x){releaseButton(b);return}
   const next=!x.publicVisible;
   if(LIVE){try{await window.KJ_API.update("stock_items",x.id,{public_visible:next});
     audit("update","portfolio",x.name,next?"shown":"hidden");await refreshAdmin(x.name+(next?" is now shown on the website.":" is hidden from the website."))}
@@ -2185,6 +3093,7 @@ function viewPortfolio(){
   notice=x.name+(next?" is now shown on the website.":" is hidden from the website.");save();renderAdmin()});
 }
 function viewSettings(){
+ if(!session||session.role!=="owner"){$("#adminView").innerHTML=head("Shop Settings","Settings are owner-only.","Settings");return}
  const owner=session.role==="owner";
  $("#adminView").innerHTML=head("Shop Settings","Shop details printed on bills, daily rate for billing + public site, and staff roles.","Settings")+`
  <form id="rateForm" class="card"><h3>Daily Gold / Silver Rates (₹ per gram)</h3>
@@ -2206,10 +3115,10 @@ function viewSettings(){
  <div class="toolbar"><button class="btn gold" ${owner?"":"disabled"}>Save Shop Details</button>${owner?"":'<span class="muted">Owner only</span>'}</div></form>
  <div class="grid" style="margin-top:18px">
  <div class="card"><h3>Users & Roles</h3><p><strong>Owner:</strong> rates, reports, delete/restore, backup, settings.<br><strong>Staff:</strong> billing, stock view, customer payment, orders.</p><p class="muted">Owner and staff get separate logins with role permissions.</p></div>
- <form id="passcodeSettingsForm" class="card"><h3>Quick Unlock Passcode (this browser)</h3>
- <p class="muted">${passRec?"Passcode is set on this browser. After Lock/Logout or "+Math.round(PASS_IDLE_MS/60000)+" minutes idle, only the passcode is needed. After "+Math.round(FULL_LOGIN_MS/3600000)+" hours, mobile/email + password will be asked again.":"No passcode set on this browser yet. Set a 4–6 digit passcode to unlock quickly after logout, without typing mobile/email and password every time."} On any other browser, full login is always required.</p>
- <div class="form"><div class="field"><label>${passRec?"New passcode":"Passcode"}</label><input name="pin" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" autocomplete="off" placeholder="4–6 digits" required></div>
- <div class="field"><label>Confirm passcode</label><input name="pin2" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" autocomplete="off" placeholder="Type again" required></div></div>
+ <form id="passcodeSettingsForm" class="card"><h3>Quick Unlock Passcode — Screen Lock (this browser)</h3>
+ <p class="muted">${passRec?"Passcode is set on this browser. After Lock/Logout or "+Math.round(PASS_IDLE_MS/60000)+" minutes idle, only the passcode is needed. After "+Math.round(FULL_LOGIN_MS/3600000)+" hours, mobile/email + password will be asked again.":"No passcode set on this browser yet. Set a 6-digit screen-lock passcode to unlock quickly after logout, without typing mobile/email and password every time. It is a screen lock for this browser only, not a password."} On any other browser, full login is always required.</p>
+ <div class="form"><div class="field"><label>${passRec?"New passcode":"Passcode"}</label><input name="pin" type="password" inputmode="numeric" pattern="[0-9]*" minlength="6" maxlength="6" autocomplete="off" placeholder="6 digits" required></div>
+ <div class="field"><label>Confirm passcode</label><input name="pin2" type="password" inputmode="numeric" pattern="[0-9]*" minlength="6" maxlength="6" autocomplete="off" placeholder="Type again" required></div></div>
  <div class="toolbar"><button class="btn gold">${passRec?"Change Passcode":"Set Passcode"}</button>
  ${passRec?'<button type="button" class="btn" id="passcodeRemove">Remove Passcode</button>':""}
  <button type="button" class="btn" id="fullSignOutSettings">Sign Out Completely</button></div></form>
@@ -2220,14 +3129,14 @@ function viewSettings(){
   if(!r){toast("IBJA rate could not be fetched. Check internet and try again.");return}
   const f=$("#rateForm");f.k24.value=round2(r.rates.k24);f.k22.value=round2(r.rates.k22);f.k18.value=round2(r.rates.k18);f.silver.value=round2(r.rates.silver);
   toast("IBJA "+r.session+" rate filled. Press Save & Publish to make it today's shop rate.")};
- $("#rateForm").onsubmit=async e=>{e.preventDefault();if(!owner)return;const f=Object.fromEntries(new FormData(e.target));
+ $("#rateForm").onsubmit=async e=>{e.preventDefault();if(!owner||!beginSubmit(e.target))return;const f=Object.fromEntries(new FormData(e.target));
   const rates={k24:round2(f.k24),k22:round2(f.k22),k18:round2(f.k18),silver:round2(f.silver),updated:today()};
   if(!(rates.k22>0&&rates.k24>=rates.k22&&rates.silver>0)){notice="Error: Check rates — 24K should be highest and all rates above 0.";renderAdmin();return}
-  if(!await confirmDialog("Publish these rates?","22K "+inr(rates.k22)+"/g will run for today on billing and the website.","Publish Rates"))return;
+  if(!await confirmDialog("Publish these rates?","22K "+inr(rates.k22)+"/g will run for today on billing and the website.","Publish Rates")){releaseSubmit(e.target);return}
   if(LIVE){try{await window.KJ_API.update("shop_settings",1,{rate_24k:rates.k24,rate_22k:rates.k22,rate_18k:rates.k18,rate_silver:rates.silver,rate_updated_at:new Date().toISOString(),updated_at:new Date().toISOString()});
    ownerRates={...rates,updated:istToday()};applyEffectiveRates();audit("update","rates",today(),"22K "+rates.k22);notice="Your manual rate is live for today. Auto IBJA rate resumes tomorrow.";renderAdmin()}catch(err){notice="Error: "+err.message;renderAdmin()}return}
   db.rates=rates;audit("update","rates",today(),"22K "+rates.k22);notice="Rates updated on showroom and ticker.";save();renderAdmin()};
- $("#shopForm").onsubmit=async e=>{e.preventDefault();if(!owner)return;
+ $("#shopForm").onsubmit=async e=>{e.preventDefault();if(!owner||!beginSubmit(e.target))return;
   const f=Object.fromEntries(new FormData(e.target));
   f.whatsapp=phone10(f.whatsapp);f.mobile2=phone10(f.mobile2);
   if(!String(f.shop_name).trim()||!validMobile(f.whatsapp)){notice="Error: Shop name and a valid WhatsApp number are required.";renderAdmin();return}
@@ -2257,7 +3166,7 @@ function route(){
  else if(h.startsWith("#/admin")&&(recoveryTokens||recoveryError))renderRecovery();
  else if(h.startsWith("#/admin"))renderAdmin();
  else renderHome();
- enhanceTables();
+ enhanceTables();enhanceLabels();
  if(section){const el=document.getElementById(section);
   if(el){requestAnimationFrame(()=>el.scrollIntoView({behavior:"smooth",block:"start"}));return}}
  window.scrollTo(0,0);
@@ -2268,11 +3177,14 @@ save();route();
 if(LIVE){Promise.allSettled([window.KJ_API.publicRates(),loadAutoRates()]).then(([pub])=>{
  const r=pub.status==="fulfilled"?pub.value:null;
  if(r){if(r.shop_name)SHOP.name=r.shop_name;if(r.address)SHOP.address=r.address;
-  if(r.whatsapp)SHOP.whatsapp=String(r.whatsapp);if(r.mobile2)SHOP.mobile2=String(r.mobile2);
+  if(r.whatsapp)SHOP.whatsapp=phone10(r.whatsapp)||String(r.whatsapp).replace(/\D/g,"");if(r.mobile2)SHOP.mobile2=phone10(r.mobile2)||String(r.mobile2).replace(/\D/g,"");
   if(r.timing)SHOP.timing=r.timing;if(r.gstin)SHOP.gstin=r.gstin}
  if(r)ownerRates={k24:num(r.rate_24k),k22:num(r.rate_22k),k18:num(r.rate_18k),silver:num(r.rate_silver),
   updated:r.rate_updated_at?new Date(r.rate_updated_at).toLocaleDateString("en-CA",{timeZone:"Asia/Kolkata"}):"—"};
  ratesLoading=false;applyEffectiveRates();
- if(!location.hash.startsWith("#/admin")&&!location.hash.startsWith("#/c/"))route();
+ if(!location.hash.startsWith("#/admin")&&!location.hash.startsWith("#/c/")){
+  // Late rates must not yank a scrolled visitor back to the top.
+  const y=window.scrollY;route();if(y>0)window.scrollTo(0,y);
+ }
 })}
 })();

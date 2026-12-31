@@ -1,8 +1,38 @@
+# Kanhaiya Jewellers — Cloudflare Pages headers (QA fix 31 Dec 2026)
+# CSP notes (keep in sync with the app, test after every change):
+# - script-src-attr 'unsafe-inline': app.js uses inline onclick etc.
+#   Inline <script> blocks stay blocked (script-src has no unsafe-inline).
+# - style-src-attr 'unsafe-inline': inline style="..." attributes.
+# - connect-src: Supabase REST/Auth/Functions only (no realtime/polling).
+# - img-src: own assets + Supabase Storage product photos + data/blob
+#   (PDF/canvas). Owner-pasted external image URLs will NOT load.
+# - frame-src: Google Maps embed only. frame-ancestors 'none': the
+#   admin/customer pages cannot be iframed (clickjacking).
+# Cache notes: /assets/*.js|css are immutable ONLY because every
+# reference carries ?v=<version> — BUMP ?v= in index.html (and the
+# vendor ?v= in app.js) on EVERY asset change, or visitors keep the
+# old file for a year. HTML itself is always revalidated.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; script-src-attr 'unsafe-inline'; style-src 'self' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://hgpyuuvcokqksetnyntw.supabase.co; connect-src 'self' https://hgpyuuvcokqksetnyntw.supabase.co; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'none'; form-action 'self'; base-uri 'self'; object-src 'none'; worker-src 'self'; manifest-src 'self'; upgrade-insecure-requests
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Cross-Origin-Opener-Policy: same-origin
 /
   Cache-Control: no-cache
 /index.html
   Cache-Control: no-cache
 /assets/*.js
-  Cache-Control: no-cache
+  Cache-Control: public, max-age=31536000, immutable
 /assets/*.css
-  Cache-Control: no-cache
+  Cache-Control: public, max-age=31536000, immutable
+/assets/vendor/*.js
+  Cache-Control: public, max-age=31536000, immutable
+/assets/*.png
+  Cache-Control: public, max-age=604800
+/assets/*.jpg
+  Cache-Control: public, max-age=604800
+/assets/*.webp
+  Cache-Control: public, max-age=604800
