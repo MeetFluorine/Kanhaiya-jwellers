@@ -73,7 +73,7 @@ let db;
 if(LIVE){db=emptyDb();try{db.offlineQueue=JSON.parse(localStorage.getItem("kj_offline_queue")||"[]")}catch(e){}}
 else{try{db=JSON.parse(localStorage.getItem("kj_db_v1"))||structuredClone(seed)}catch(e){db=structuredClone(seed)}}
 let session=LIVE?null:JSON.parse(sessionStorage.getItem("kj_session")||"null");
-let adminLoaded=false, adminLoading=false, adminLoadError="";
+let adminLoaded=false, adminLoading=false, adminLoadError="", adminLoadWarnings=[];
 let adminTab="dashboard", notice="", noticeKind="error";
 let recoveryTokens=null, recoveryError="";
 // ---- Login: mobile-or-email ID + same-browser passcode quick unlock ----
@@ -270,8 +270,13 @@ async function loadAutoRates(force){
 }
 async function loadAdminData(){
  const api=window.KJ_API, L=LIM.pageSize;
- loadAutoRates().then(()=>{if(applyEffectiveRates()&&location.hash.startsWith('#/admin'))renderAdmin()});
- const [customers,stock,invoices,payments,girvi,schemes,karigar,orders,khata,totals,auditRows,settings]=await Promise.all([
+ loadAutoRates().then(()=>{applyEffectiveRates();if(adminLoaded&&location.hash.startsWith('#/admin'))renderAdmin()});
+ // allSettled, not Promise.all: ONE failing/slow section (missing grant,
+ // RLS, a view error) must never hold the whole dashboard on the skeleton.
+ // Failed sections open empty and are named in a notice; only a total
+ // failure (or auth rejection on the core tables) blocks login.
+ const _specs=[["customers"],["stock"],["invoices"],["payments"],["girvi"],["schemes"],["karigar"],["orders"],["khata"],["totals"],["audit"],["settings"]];
+ const _results=await Promise.allSettled([
   api.list("customers",{select:"id,name,phone,address,public_token,deleted_at",order:"created_at.desc",limit:L}),
   api.list("stock_items",{select:"id,sku,name,category,purity,huid,hsn,weight_grams,qty,rate,gst_percent,photo_thumb_url,deleted_at",order:"created_at.desc",limit:L})
    .then(async rows=>{try{const extra=await api.list("stock_items",{select:"id,public_visible",order:"created_at.desc",limit:L});
@@ -287,12 +292,17 @@ async function loadAdminData(){
   api.list("audit_log",{select:"id,action,entity,entity_id,detail,created_at",order:"created_at.desc",limit:30}),
   api.list("shop_settings",{select:"shop_name,owner_name,address,gstin,whatsapp,mobile2,rate_24k,rate_22k,rate_18k,rate_silver,rate_updated_at",id:"eq.1",limit:1}).catch(()=>api.list("shop_settings",{select:"rate_24k,rate_22k,rate_18k,rate_silver,rate_updated_at",id:"eq.1",limit:1}))
  ]);
+ const _get=i=>_results[i].status==="fulfilled"?(_results[i].value||[]):[];
+ adminLoadWarnings=_specs.filter((x,i)=>_results[i].status==="rejected").map(x=>x[0]);
+ const _authFail=[0,2].every(i=>_results[i].status==="rejected"&&[401,403].includes(_results[i].reason&&_results[i].reason.status));
+ if(adminLoadWarnings.length===_specs.length||_authFail)throw (_results[0].reason||new Error("Shop data could not be loaded."));
+ const [customers,stock,invoices,payments,girvi,schemes,karigar,orders,khata,totals,auditRows,settings]=_specs.map((x,i)=>_get(i));
  // Items for the latest 10 bills only (50-row cap); older bills lazy-load
  // their items on Preview/Download/Delete (ensureInvoiceItems).
  const invIds=invoices.slice(0,10).map(i=>i.id);
  let items=[];
  if(invIds.length){try{items=await api.list("invoice_items",{select:"invoice_id,stock_item_id,description,hsn,qty,rate,weight_grams,purity,making_charge,making_percent,wastage_percent,wastage_charge,hallmark_charge,gst_percent,amount,huid",invoice_id:"in.("+invIds.join(",")+")",limit:L})}
-  catch(e){items=await api.list("invoice_items",{select:"invoice_id,stock_item_id,description,hsn,qty,rate,weight_grams,purity,making_charge,gst_percent,amount",invoice_id:"in.("+invIds.join(",")+")",limit:L})}}
+  catch(e){try{items=await api.list("invoice_items",{select:"invoice_id,stock_item_id,description,hsn,qty,rate,weight_grams,purity,making_charge,gst_percent,amount",invoice_id:"in.("+invIds.join(",")+")",limit:L})}catch(_){items=[];adminLoadWarnings.push("bill items")}}}
  const stockById={};stock.forEach(x=>stockById[x.id]=x);
  const itemsBy={};items.forEach(x=>{(itemsBy[x.invoice_id]=itemsBy[x.invoice_id]||[]).push({stockId:x.stock_item_id||"",description:x.description,hsn:x.hsn,qty:num(x.qty),rate:num(x.rate),gst:num(x.gst_percent),weight:x.weight_grams||"",purity:x.purity||"",making:num(x.making_charge),makingPct:num(x.making_percent),wastagePct:num(x.wastage_percent),wastage:num(x.wastage_charge),hallmark:num(x.hallmark_charge),huid:x.huid||(stockById[x.stock_item_id]||{}).huid||"",amount:num(x.amount)})});
  const invNo={};invoices.forEach(i=>invNo[i.id]=i.invoice_no);
@@ -306,14 +316,9 @@ async function loadAdminData(){
  db.orders=orders.map(x=>({id:x.id,customerId:x.customer_id,customerName:x.customer_name,phone:x.phone||"",item:x.item_description,advance:num(x.advance_amount),estimate:num(x.estimated_amount),due:x.due_date||"",status:x.status,deleted:!!x.deleted_at}));
  db.khata={};khata.forEach(k=>db.khata[k.customer_id]={totalPurchases:num(k.total_purchases),totalPaid:num(k.total_paid)});
  db.totals=totals&&totals[0]?{count:num(totals[0].invoice_count),sales:num(totals[0].total_sales),gst:num(totals[0].gst_collected)}:null;
- // Optional new tables in parallel; a missing/slow one must not hold the dashboard.
- const [vR,cbR,esR]=await Promise.allSettled([
-  api.list("old_gold_vouchers",{select:"id,voucher_no,customer_id,customer_name,weight_grams,rate,amount,balance,status,created_at",order:"created_at.desc",limit:L}),
-  api.list("cash_book",{select:"id,entry_date,kind,amount,mode,note,created_at",order:"created_at.desc",limit:L}),
-  api.list("estimates",{select:"id,estimate_no,customer_name,phone,total,payload,status,created_at",order:"created_at.desc",limit:L})]);
- if(vR.status==="fulfilled")db.vouchers=vR.value.map(x=>({id:x.id,no:x.voucher_no,customerId:x.customer_id,customerName:x.customer_name,weight:num(x.weight_grams),rate:num(x.rate),amount:num(x.amount),balance:num(x.balance),status:x.status,date:istKey(x.created_at)}));else db.vouchers=db.vouchers||[];
- if(cbR.status==="fulfilled")db.cashbook=cbR.value.map(x=>({id:x.id,date:x.entry_date||istKey(x.created_at),kind:x.kind,amount:num(x.amount),mode:x.mode||"cash",note:x.note||""}));else db.cashbook=db.cashbook||[];
- if(esR.status==="fulfilled")db.estimates=esR.value.map(x=>({id:x.id,no:x.estimate_no,customerName:x.customer_name,phone:x.phone,total:num(x.total),payload:x.payload,status:x.status,date:istKey(x.created_at)}));else db.estimates=db.estimates||[];
+ // Optional new tables load in the BACKGROUND (see loadOptionalTables
+ // below): estimates/vouchers/cashbook must never delay the dashboard,
+ // whatever their grants/RLS state.
  db.audit=auditRows.map(a=>({at:a.created_at,by:"",action:a.action,entity:a.entity,id:a.entity_id||"",detail:(a.detail&&a.detail.note)||""}));
  const st=settings&&settings[0];
  if(st&&st.shop_name){SHOP.name=st.shop_name;if(st.owner_name)SHOP.owner=st.owner_name;if(st.address)SHOP.address=st.address;
@@ -322,6 +327,21 @@ async function loadAdminData(){
  const seqs=invoices.map(i=>parseInt(String(i.invoice_no).replace(/\D/g,""),10)).filter(Boolean);
  db.invoiceSeq=seqs.length?Math.max.apply(null,seqs)+1:1001;
  adminLoaded=true;
+ loadOptionalTables(api,L);
+ // A load that finished after the watchdog fired: clear the error screen.
+ if(adminLoadError){adminLoadError="";if(location.hash.startsWith("#/admin"))renderAdmin()}
+}
+async function loadOptionalTables(api,L){
+ try{
+  const [vR,cbR,esR]=await Promise.allSettled([
+   api.list("old_gold_vouchers",{select:"id,voucher_no,customer_id,customer_name,weight_grams,rate,amount,balance,status,created_at",order:"created_at.desc",limit:L}),
+   api.list("cash_book",{select:"id,entry_date,kind,amount,mode,note,created_at",order:"created_at.desc",limit:L}),
+   api.list("estimates",{select:"id,estimate_no,customer_name,phone,total,payload,status,created_at",order:"created_at.desc",limit:L})]);
+  if(vR.status==="fulfilled")db.vouchers=vR.value.map(x=>({id:x.id,no:x.voucher_no,customerId:x.customer_id,customerName:x.customer_name,weight:num(x.weight_grams),rate:num(x.rate),amount:num(x.amount),balance:num(x.balance),status:x.status,date:istKey(x.created_at)}));else db.vouchers=db.vouchers||[];
+  if(cbR.status==="fulfilled")db.cashbook=cbR.value.map(x=>({id:x.id,date:x.entry_date||istKey(x.created_at),kind:x.kind,amount:num(x.amount),mode:x.mode||"cash",note:x.note||""}));else db.cashbook=db.cashbook||[];
+  if(esR.status==="fulfilled")db.estimates=esR.value.map(x=>({id:x.id,no:x.estimate_no,customerName:x.customer_name,phone:x.phone,total:num(x.total),payload:x.payload,status:x.status,date:istKey(x.created_at)}));else db.estimates=db.estimates||[];
+  if(adminLoaded&&adminTab==="cashbook"&&location.hash.startsWith("#/admin"))renderAdmin();
+ }catch(e){/* optional only — dashboard stays open */}
 }
 async function refreshAdmin(msg){try{await loadAdminData()}catch(e){notice="Error: Could not load latest data ("+e.message+")."}if(msg)notice=msg;renderAdmin()}
 function amountWords(n){
@@ -983,7 +1003,7 @@ function renderRecovery(){
    const prof=await window.KJ_API.myProfile();
    if(!prof){await window.KJ_API.signOut();notice="Password updated. Please login with your new password.";noticeKind="success";renderAdmin();return}
    session={name:prof.full_name,role:prof.role};markFullAuth();notice="Password updated successfully.";noticeKind="success";
-   await loadAdminData();audit("login","admin",session.role);renderAdmin();
+   audit("login","admin",session.role);await startAdminLoad(false);
   }catch(err){
    notice=(err.message||"Password could not be updated.")+" Request a new reset link from the login page if this link has expired.";
    noticeKind="error";renderRecovery();
@@ -1068,7 +1088,11 @@ async function startAdminLoad(restore){
    if(!prof)throw new Error("This login has no shop profile. Ask the owner to add your role.");
    session={name:prof.full_name,role:prof.role};
   }
-  await loadAdminData();
+  // Watchdog: even if a promise never settles, the skeleton ends and the
+  // Retry screen shows. The underlying load keeps running and, if it
+  // later succeeds, loadAdminData clears the error and opens the dashboard.
+  await Promise.race([loadAdminData(),new Promise((_,rej)=>setTimeout(()=>{const e=new Error("Dashboard is taking too long to load. Check the internet connection and tap Retry.");e.code="timeout";rej(e)},30000))]);
+  if(adminLoadWarnings.length){notice="Dashboard opened, but these sections could not load: "+adminLoadWarnings.join(", ")+". Bills and khata are safe — refresh after a minute.";noticeKind="error"}
  }catch(e){
   if(session&&(e.code==="timeout"||e.code==="network"||adminLoaded===false&&window.KJ_API.session())){
    // Logged in but data did not load: keep session, offer Retry.
@@ -1077,7 +1101,8 @@ async function startAdminLoad(restore){
    await window.KJ_API.signOut();session=null;notice=e.message||"Login failed.";noticeKind="error";
   }
  }
- adminLoading=false;renderAdmin();
+ adminLoading=false;
+ try{renderAdmin()}catch(e){adminLoadError="Dashboard display error: "+(e.message||e);try{renderAdminLoadError()}catch(_){}}
 }
 function renderAdminLoadError(){
  $("#app").innerHTML=`<main class="login-wrap"><div class="login" role="alert">${loginHead("Dashboard could not load","You are logged in, but shop data did not arrive. Your bills and khata are safe — nothing was changed.")}
@@ -1119,7 +1144,7 @@ function renderAdmin(){
      await window.KJ_API.signIn(email,f.get("pass"));
      const prof=await window.KJ_API.myProfile();
      if(!prof){await window.KJ_API.signOut();throw new Error("This login has no shop profile. Ask the owner to add your role.")}
-     session={name:prof.full_name,role:prof.role};markFullAuth();notice="";$("#app").innerHTML=adminLoadingHTML();await loadAdminData();audit("login","admin",session.role);renderAdmin()}
+     session={name:prof.full_name,role:prof.role};markFullAuth();notice="";audit("login","admin",session.role);await startAdminLoad(false)}
     catch(err){if(session&&!adminLoaded)adminLoadError=err.message||"Shop data could not be loaded.";else{notice=err.message||"Login failed.";noticeKind="error"}renderAdmin()}return}
    const demoUser=["owner","staff"].includes(f.get("user"))?f.get("user"):(loginEmailFor(f.get("user"))?"owner":null);
    if(f.get("pass")!=="demo123"||!demoUser){notice="Wrong user ID or password.";renderAdmin();return}
