@@ -1538,7 +1538,7 @@ function viewBilling(){
   summary();
  }
  function breakText(r){
-  const making=Number(r.making)||0;const extra=`${extra}${wastageAmt(r)?` + wastage ${inr(wastageAmt(r))}`:""}${Number(r.hallmark)?` + hallmark ${inr(r.hallmark)}`:""}`;
+  const making=Number(r.making)||0;const extra=`${making?` + making ${inr(making)}`:""}${wastageAmt(r)?` + wastage ${inr(wastageAmt(r))}`:""}${Number(r.hallmark)?` + hallmark ${inr(r.hallmark)}`:""}`;
   if(r.stockPrice>0)return `Stock price ${inr(productValue(r))}${extra}`;
   if(isMetal(r))return `${r.qty||0} × ${r.weight||0}g × ${inr(r.rate)} = ${inr(productValue(r))}${extra}`;
   return `${r.qty||0} × ${inr(r.rate)} = ${inr(productValue(r))}${extra}`;
