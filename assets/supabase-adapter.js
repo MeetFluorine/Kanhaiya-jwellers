@@ -50,7 +50,7 @@
         err.code = "timeout"; throw err;
       }
       const err = new Error("Could not reach the server. Check the internet connection and tap Retry.");
-      err.code = "network"; err.cause = e; throw err;
+      err.code = "network"; err.cause = e; err.message += " Nothing was saved on the server."; throw err;
     } finally { if (timer) clearTimeout(timer); }
     let body = null;
     try { body = text ? JSON.parse(text) : null; } catch (e) { body = text; }
@@ -69,19 +69,31 @@
     p.set("limit", String(lim));
     return req("/rest/v1/" + table + "?" + p.toString());
   }
+  // A write is only "saved" when the server returns the row. An empty
+  // result (RLS filtered it, row gone) is an ERROR, never a success —
+  // the UI must not show "saved" for a write that did not happen.
+  function verified(table, r) {
+    const row = Array.isArray(r) ? r[0] : r;
+    if (!row || typeof row !== "object") {
+      const err = new Error("Not saved: the server did not confirm the change to " +
+        table + ". Check the record and try again; if it repeats, tell the developer.");
+      err.code = "not_saved"; throw err;
+    }
+    return row;
+  }
   function insert(table, row) {
     return req("/rest/v1/" + table, {
       method: "POST",
       headers: { Prefer: "return=representation" },
       body: JSON.stringify(row)
-    }).then(r => (Array.isArray(r) ? r[0] : r));
+    }).then(r => verified(table, r));
   }
   function update(table, id, patch) {
     return req("/rest/v1/" + table + "?id=eq." + encodeURIComponent(id), {
       method: "PATCH",
       headers: { Prefer: "return=representation" },
       body: JSON.stringify(patch)
-    }).then(r => (Array.isArray(r) ? r[0] : r));
+    }).then(r => verified(table, r));
   }
 
   window.KJ_API = {

@@ -369,6 +369,226 @@ function bindPasscodeForm(formId){
 
 function save(){if(LIVE){localStorage.setItem("kj_offline_queue",JSON.stringify(db.offlineQueue));return}if(DEMO)localStorage.setItem("kj_db_v1",JSON.stringify(db))}
 function audit(action,entity,id,detail){if(LIVE){window.KJ_API.audit(action,entity,id,detail);return}db.audit.unshift({at:new Date().toISOString(),by:session?session.name:"public",action,entity,id,detail:detail||""});db.audit=db.audit.slice(0,300);save()}
+
+// ---- Daily backup, Excel export, bill history (owner tools) ----
+// True unattended server backup needs SQL 07 (pg_cron snapshot) and/or the
+// daily-backup Edge Function. In the browser we also keep an automatic
+// snapshot in IndexedDB on the first owner login of each day (>24h since
+// the last one), keep the last 7, log every attempt, and prompt download.
+const BACKUP_TABLES=[
+ ["profiles","id,full_name,role,created_at","created_at.asc"],
+ ["shop_settings","id,shop_name,owner_name,address,gstin,whatsapp,mobile2,rate_24k,rate_22k,rate_18k,rate_silver,rate_updated_at,updated_at,timing","id.asc"],
+ ["customers","id,name,phone,address,public_token,created_at,deleted_at","created_at.asc"],
+ ["stock_items","id,sku,name,category,purity,huid,hsn,weight_grams,qty,rate,gst_percent,making_percent,wastage_percent,cost_price,supplier,location,photo_url,photo_thumb_url,public_visible,created_at,deleted_at","created_at.asc"],
+ ["invoices","id,invoice_no,customer_id,customer_name,customer_phone,customer_address,taxable_amount,cgst_amount,sgst_amount,round_off,grand_total,amount_paid,balance_due,payment_mode,status,due_date,client_offline_id,created_by,created_at,deleted_at","created_at.asc"],
+ ["invoice_items","id,invoice_id,stock_item_id,description,hsn,qty,rate,weight_grams,purity,making_charge,making_percent,wastage_percent,wastage_charge,hallmark_charge,gst_percent,amount,huid","id.asc"],
+ ["payments","id,customer_id,invoice_id,amount,mode,note,created_by,created_at,deleted_at","created_at.asc"],
+ ["girvi","id,customer_id,customer_name,phone,item_description,packet_no,purity,weight_grams,loan_amount,interest_percent_monthly,start_date,due_date,status,created_at,deleted_at","created_at.asc"],
+ ["gold_schemes","id,customer_id,customer_name,monthly_amount,months_total,months_paid,start_date,next_due_date,status,created_at,deleted_at","created_at.asc"],
+ ["karigar_jobs","id,karigar_name,work_description,purity,weight_given_grams,weight_received_grams,wastage_percent,making_amount,due_date,status,created_at,deleted_at","created_at.asc"],
+ ["orders_repairs","id,customer_id,customer_name,phone,item_description,order_type,item_weight_grams,advance_amount,estimated_amount,due_date,status,created_at,deleted_at","created_at.asc"],
+ ["estimates","id,estimate_no,customer_name,phone,total,payload,status,created_at,deleted_at","created_at.asc"],
+ ["old_gold_vouchers","id,voucher_no,customer_id,customer_name,weight_grams,rate,amount,balance,status,redeemed_invoice_id,created_at,deleted_at","created_at.asc"],
+ ["cash_book","id,entry_date,kind,amount,mode,note,created_at,deleted_at","created_at.asc"],
+ ["audit_log","id,actor,action,entity,entity_id,detail,created_at","created_at.asc"],
+ ["bill_history","id,invoice_id,invoice_no,action,actor,actor_name,old_row,new_row,changed,created_at","created_at.asc"]];
+async function exportAllRows(table,select,order){
+ const api=window.KJ_API,rows=[];let sel=select;
+ for(let offset=0;;offset+=LIM.pageSize){
+  let page;
+  try{page=await api.list(table,{select:sel,order,offset,limit:LIM.pageSize})}
+  catch(e){if(sel==="*")throw e;sel="*";offset-=LIM.pageSize;continue}
+  rows.push.apply(rows,page||[]);
+  if(!page||page.length<LIM.pageSize)break;
+  if(rows.length>=20000)return {rows,truncated:true};
+ }
+ return {rows,truncated:false};
+}
+async function buildBackupPayload(){
+ if(!LIVE)return {exportedAt:new Date().toISOString(),shop:SHOP.name,demo:true,tables:{},db:JSON.parse(JSON.stringify(db)),warnings:[]};
+ const payload={exportedAt:new Date().toISOString(),shop:SHOP.name,tables:{},warnings:[]};
+ for(const [table,select,order] of BACKUP_TABLES){
+  try{
+   const out=await exportAllRows(table,select,order);
+   payload.tables[table]=out.rows;payload[table]=out.rows;
+   if(out.truncated)payload.warnings.push(table+" truncated at 20000 rows — export in parts.");
+  }catch(err){
+   // bill_history only exists after SQL 07; absence is a warning, not fatal.
+   payload.tables[table]=[];payload[table]=[];
+   payload.warnings.push(table+" could not be exported: "+err.message);
+  }
+ }
+ return payload;
+}
+function backupCounts(payload){
+ const t=(payload&&payload.tables)||{};let rows=0;const counts={};
+ Object.keys(t).forEach(k=>{counts[k]=(t[k]||[]).length;rows+=counts[k]});
+ return {counts,rows};
+}
+function backupLog(){try{return JSON.parse(localStorage.getItem("kj_backup_log")||"[]")}catch(e){return[]}}
+function addBackupLog(entry){
+ try{const log=backupLog();log.unshift(entry);
+  localStorage.setItem("kj_backup_log",JSON.stringify(log.slice(0,30)))}catch(e){}
+}
+function idbBackup(mode,fn){
+ return new Promise((resolve,reject)=>{
+  if(!window.indexedDB){reject(new Error("IndexedDB not available in this browser"));return}
+  const req=indexedDB.open("kj_backup_db",1);
+  req.onupgradeneeded=()=>{req.result.createObjectStore("snapshots",{keyPath:"at"})};
+  req.onerror=()=>reject(req.error||new Error("backup storage failed"));
+  req.onsuccess=()=>{
+   const tx=req.result.transaction("snapshots",mode);
+   const store=tx.objectStore("snapshots");
+   let out;try{out=fn(store)}catch(e){reject(e);return}
+   tx.oncomplete=()=>resolve(out&&out._value);
+   tx.onerror=()=>reject(tx.error||new Error("backup storage failed"));
+  };
+ });
+}
+async function saveBackupSnapshot(payload,source){
+ const raw=JSON.stringify(payload),at=payload.exportedAt||new Date().toISOString();
+ const meta={at,source:source||"manual",bytes:raw.length,...backupCounts(payload),
+  warnings:payload.warnings||[]};
+ await idbBackup("readwrite",store=>{
+  store.put({at,raw,meta});
+  const keysReq=store.getAllKeys();
+  keysReq.onsuccess=()=>{const keys=(keysReq.result||[]).sort();
+   keys.slice(0,Math.max(0,keys.length-7)).forEach(k=>store.delete(k))};
+ });
+ addBackupLog({at,source:meta.source,ok:true,bytes:meta.bytes,rows:meta.rows,
+  warnings:meta.warnings.length});
+ return meta;
+}
+async function latestBackupSnapshot(){
+ let value=null;
+ await idbBackup("readonly",store=>{
+  const req=store.getAll();
+  req.onsuccess=()=>{const all=(req.result||[]).sort((a,b)=>String(a.at).localeCompare(String(b.at)));
+   value=all[all.length-1]||null};
+  return {_value:null};
+ }).catch(()=>null);
+ // idbBackup resolves on tx complete; value is set by then.
+ return value;
+}
+async function downloadBackupPayload(payload){
+ const raw=JSON.stringify(payload);
+ if(window.CompressionStream){
+  try{const stream=new Blob([raw]).stream().pipeThrough(new CompressionStream("gzip"));
+   const blob=await new Response(stream).blob();
+   const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+   a.download="kanhaiya-jewellers-backup-"+today()+".json.gz";a.click();
+   setTimeout(()=>URL.revokeObjectURL(a.href),1000);return true}catch(e){}
+ }
+ download("kanhaiya-jewellers-backup-"+today()+".json",raw,"application/json");return true;
+}
+let autoBackupRunning=false,autoBackupTried=false;
+async function maybeAutoDailyBackup(){
+ if(autoBackupRunning||autoBackupTried)return;
+ if(!session||session.role!=="owner")return;
+ autoBackupTried=true;
+ const last=backupLog().find(x=>x.ok);
+ if(last&&Date.now()-new Date(last.at).getTime()<24*3600*1000)return;
+ autoBackupRunning=true;
+ try{
+  const payload=await buildBackupPayload();
+  const meta=await saveBackupSnapshot(payload,"auto-daily");
+  audit("export","backup","auto-daily","automatic daily backup snapshot saved in this browser");
+  notice="Daily backup saved in this browser ("+meta.rows+" rows). Open Reports → Backup & Restore and download it to Google Drive.";
+  noticeKind=meta.warnings.length?"error":"success";
+  if(meta.warnings.length)notice+=" Warnings: "+meta.warnings.join(" ");
+ }catch(err){
+  addBackupLog({at:new Date().toISOString(),source:"auto-daily",ok:false,error:err.message});
+  notice="Error: Automatic daily backup failed ("+err.message+"). Open Reports and tap Download Backup.";
+  noticeKind="error";
+ }
+ autoBackupRunning=false;
+ if(location.hash.startsWith("#/admin"))renderAdmin();
+}
+// Minimal XLSX writer (stored zip, inline strings) — no extra library,
+// works offline, opens in Excel/LibreOffice/Google Sheets.
+const CRC_TABLE=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;
+ for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(bytes){let c=0xFFFFFFFF;
+ for(let i=0;i<bytes.length;i++)c=CRC_TABLE[(c^bytes[i])&0xFF]^(c>>>8);
+ return (c^0xFFFFFFFF)>>>0}
+function xlsxBlob(sheets){
+ const enc=new TextEncoder(),escXml=x=>String(x??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+ const colName=n=>{let s="";n++;while(n>0){const m=(n-1)%26;s=String.fromCharCode(65+m)+s;n=Math.floor((n-1)/26)}return s};
+ const sheetXml=rows=>`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>`+
+  rows.map((r,ri)=>`<row r="${ri+1}">`+r.map((v,ci)=>{
+   const ref=colName(ci)+(ri+1);
+   if(typeof v==="number"&&Number.isFinite(v))return `<c r="${ref}"><v>${v}</v></c>`;
+   return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${escXml(csvCell(v))}</t></is></c>`;
+  }).join("")+"</row>").join("")+"</sheetData></worksheet>";
+ const files=[
+  ["[Content_Types].xml",`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheets.map((_,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`],
+  ["_rels/.rels",`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+  ["xl/workbook.xml",`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((sh,i)=>`<sheet name="${escXml(sh.name)}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join("")}</sheets></workbook>`],
+  ["xl/_rels/workbook.xml.rels",`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_,i)=>`<Relationship Id="rId${i+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join("")}</Relationships>`],
+  ...sheets.map((sh,i)=>["xl/worksheets/sheet"+(i+1)+".xml",sheetXml(sh.rows)])];
+ const chunks=[],central=[];let offset=0;
+ const u16=n=>new Uint8Array([n&255,(n>>8)&255]);
+ const u32=n=>new Uint8Array([n&255,(n>>8)&255,(n>>16)&255,(n>>24)&255]);
+ files.forEach(([name,text])=>{
+  const nameB=enc.encode(name),data=enc.encode(text),crc=crc32(data);
+  const local=[u32(0x04034b50),u16(20),u16(0x800),u16(0),u16(0),u16(0),u32(crc),
+   u32(data.length),u32(data.length),u16(nameB.length),u16(0),nameB,data];
+  local.forEach(c=>chunks.push(c));
+  central.push([u32(0x02014b50),u16(20),u16(20),u16(0x800),u16(0),u16(0),u16(0),
+   u32(crc),u32(data.length),u32(data.length),u16(nameB.length),u16(0),u16(0),
+   u16(0),u16(0),u32(0),u32(offset),nameB]);
+  offset+=local.reduce((a,c)=>a+c.length,0);
+ });
+ const centralSize=central.reduce((a,parts)=>a+parts.reduce((x,c)=>x+c.length,0),0);
+ central.forEach(parts=>parts.forEach(c=>chunks.push(c)));
+ [u32(0x06054b50),u16(0),u16(0),u16(files.length),u16(files.length),
+  u32(centralSize),u32(offset),u16(0)].forEach(c=>chunks.push(c));
+ return new Blob(chunks,{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}
+function downloadBlob(name,blob){
+ const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+ a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+async function exportBillsCustomersExcel(){
+ let bills,customers,payments;
+ if(LIVE){
+  const [b,c,p]=await Promise.all([
+   exportAllRows("invoices","id,invoice_no,customer_id,customer_name,customer_phone,taxable_amount,cgst_amount,sgst_amount,round_off,grand_total,amount_paid,balance_due,payment_mode,status,due_date,created_at,deleted_at","created_at.asc"),
+   exportAllRows("customers","id,name,phone,address,created_at,deleted_at","created_at.asc"),
+   exportAllRows("payments","id,customer_id,invoice_id,amount,mode,note,created_at,deleted_at","created_at.asc")]);
+  if(b.truncated||c.truncated||p.truncated)throw new Error("Export stopped at 20000 rows in one table — tell the developer before relying on this file.");
+  bills=b.rows.map(i=>({no:i.invoice_no,date:istKey(i.created_at),customer:i.customer_name,phone:i.customer_phone||"",
+   customerId:i.customer_id,taxable:num(i.taxable_amount),cgst:num(i.cgst_amount),sgst:num(i.sgst_amount),
+   round:num(i.round_off),total:num(i.grand_total),paid:num(i.amount_paid),
+   balance:i.balance_due!=null?num(i.balance_due):Math.max(0,num(i.grand_total)-num(i.amount_paid)),
+   mode:i.payment_mode||"",status:i.deleted_at?"deleted":(i.status||""),due:i.due_date||""}));
+  payments=p.rows.filter(x=>!x.deleted_at);
+  customers=c.rows.map(x=>{
+   const bought=bills.filter(i=>i.customerId===x.id&&i.status!=="deleted").reduce((a,i)=>a+i.total,0);
+   const paid=payments.filter(y=>y.customer_id===x.id).reduce((a,y)=>a+num(y.amount),0);
+   return {name:x.name,phone:x.phone||"",address:x.address||"",since:istKey(x.created_at),
+    status:x.deleted_at?"deleted":"active",totalPurchases:round2(bought),totalPaid:round2(paid),
+    balance:round2(Math.max(0,bought-paid))};
+  });
+ }else{
+  bills=db.invoices.map(i=>({no:i.no,date:i.date,customer:i.customerName,phone:i.phone||"",
+   customerId:i.customerId,taxable:fin(i.taxable),cgst:fin(i.cgst),sgst:fin(i.sgst),round:fin(i.round),
+   total:fin(i.total),paid:fin(i.paid),balance:Math.max(0,fin(i.total)-fin(i.paid)),
+   mode:i.paymentMode||"",status:i.deleted?"deleted":(i.status||"issued"),due:i.dueDate||""}));
+  customers=db.customers.map(x=>({name:x.name,phone:x.phone||"",address:x.address||"",since:"",
+   status:x.deleted?"deleted":"active",
+   totalPurchases:round2(db.invoices.filter(i=>i.customerId===x.id&&!i.deleted).reduce((a,i)=>a+fin(i.total),0)),
+   totalPaid:round2(db.payments.filter(y=>y.customerId===x.id).reduce((a,y)=>a+fin(y.amount),0)),
+   balance:round2(customerBalance(x.id))}));
+ }
+ const billRows=[["Bill No","Date","Customer","Mobile","Taxable","CGST","SGST","Round Off","Total","Paid","Balance","Payment Mode","Status","Due Date"],
+  ...bills.map(i=>[i.no,i.date,i.customer,i.phone,i.taxable,i.cgst,i.sgst,i.round,i.total,i.paid,round2(i.balance),i.mode,i.status,i.due])];
+ const custRows=[["Customer","Mobile","Address","Customer Since","Status","Total Purchases","Total Paid","Khata Balance"],
+  ...customers.map(c=>[c.name,c.phone,c.address,c.since,c.status,c.totalPurchases,c.totalPaid,c.balance])];
+ downloadBlob("kanhaiya-jewellers-bills-customers-"+today()+".xlsx",
+  xlsxBlob([{name:"Bills",rows:billRows},{name:"Customers",rows:custRows}]));
+ return {bills:bills.length,customers:customers.length};
+}
 function customerBalance(cid){
  if(LIVE&&db.khata[cid])return Math.max(0,db.khata[cid].totalPurchases-db.khata[cid].totalPaid);
  const inv=db.invoices.filter(i=>i.customerId===cid&&!i.deleted&&i.status==="issued").reduce((a,i)=>a+i.total,0);
@@ -471,6 +691,7 @@ async function loadAdminData(){
  db.invoiceSeqKnown=_results[2].status==="fulfilled";
  adminLoaded=true;
  loadOptionalTables(api,L);
+ maybeAutoDailyBackup();
  // A load that finished after the watchdog fired: clear the error screen.
  if(adminLoadError){adminLoadError="";if(location.hash.startsWith("#/admin"))renderAdmin()}
 }
@@ -497,7 +718,7 @@ async function loadOptionalTables(api,L){
    db.audit=aR.value.map(a=>{
     const actor=a.actor?String(a.actor):"";
     const by=actor?(names[actor]||(me&&me.user&&String(me.user.id)===actor&&session?session.name:"User …"+actor.slice(-4))):"";
-    return {at:a.created_at,by,action:a.action,entity:a.entity,id:a.entity_id||"",detail:(a.detail&&a.detail.note)||""}});
+    return {at:a.created_at,by,action:a.action,entity:a.entity,id:a.entity_id||"",detail:(a.detail&&a.detail.note)||"",rawDetail:a.detail||null}});
   }
   if(adminLoaded&&["cashbook","karigar","orders","dashboard","alerts"].includes(adminTab)&&location.hash.startsWith("#/admin"))renderAdmin();
  }catch(e){/* optional only — dashboard stays open */}
@@ -524,13 +745,16 @@ async function forceRefreshSession(){
  }catch(e){return false}
 }
 async function refreshAdmin(msg){
+ let loadErr=null;
  try{await loadAdminData()}
  catch(e){
   if(e&&e.status===401&&await forceRefreshSession()){
-   try{await loadAdminData()}catch(e2){notice="Error: Could not load latest data ("+e2.message+")."}
-  }else notice="Error: Could not load latest data ("+e.message+").";
+   try{await loadAdminData()}catch(e2){loadErr=e2}
+  }else loadErr=e;
  }
- if(msg)notice=msg;renderAdmin()}
+ if(loadErr){notice="Error: Could not load latest data ("+loadErr.message+")."+(msg?" The last action may have saved on the server — refresh and check before entering it again.":"");noticeKind="error"}
+ else if(msg){notice=msg;noticeKind=/^Error:/.test(msg)?"error":"success"}
+ renderAdmin()}
 function amountWords(n){
  n=Math.round(fin(n)); if(n===0)return "Zero Rupees Only"; if(n<0)return "Minus "+amountWords(-n);
  const ones=["","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten","Eleven","Twelve","Thirteen","Fourteen","Fifteen","Sixteen","Seventeen","Eighteen","Nineteen"];
@@ -2371,7 +2595,7 @@ function viewBilling(){
   try{await saveEstimateNow(est)}finally{savingEstimate=false;if(estBtn)estBtn.disabled=false}};
  async function saveEstimateNow(est){
   const rec={id:uid("est"),no:est.no,customerName:est.customerName,phone:est.phone,total:est.total,payload:est,status:"open",date:today()};
-  if(LIVE){try{await window.KJ_API.insert("estimates",{estimate_no:est.no,customer_name:est.customerName,phone:est.phone||null,total:est.total,payload:est,status:"open"});toast("Estimate "+est.no+" saved")}catch(e){toast("Estimate table not ready — run database/04_gaps_pack.sql first")}return}
+  if(LIVE){try{await window.KJ_API.insert("estimates",{estimate_no:est.no,customer_name:est.customerName,phone:est.phone||null,total:est.total,payload:est,status:"open"});toast("Estimate "+est.no+" saved")}catch(e){toast("Error: Estimate NOT saved ("+e.message+")")}return}
   (db.estimates=db.estimates||[]).push(rec);save();toast("Estimate "+est.no+" saved — no stock or khata entry made")}
  const scanEl=$("#billScan");if(scanEl)scanEl.onkeydown=e=>{if(e.key!=="Enter")return;e.preventDefault();
   const q=scanEl.value.trim().toLowerCase();const s=db.stock.find(x=>!x.deleted&&x.qty>0&&(String(x.sku||"").toLowerCase()===q||String(x.huid||"").toLowerCase()===q));
@@ -2471,6 +2695,7 @@ function viewBilling(){
     notice="Saving bill…";renderAdmin();
     try{
      const result=await pushInvoice(payload);
+     if(!result||!result.saved||!result.saved.id)throw new Error("server did not confirm the bill");
      if(result&&result.invoiceNo&&result.invoiceNo!==inv.no){
       db.payments.forEach(x=>{if(x.invoiceNo===inv.no&&x.customerId===custId)x.invoiceNo=result.invoiceNo});
       const credit=(db.vouchers||[]).find(v=>v.no==="OGV-"+inv.no);if(credit)credit.no="OGV-"+result.invoiceNo;
@@ -3014,11 +3239,22 @@ function viewReports(){
     <span><button class="btn small" data-queue-retry="${qi}">Retry</button> <button class="btn small danger" data-queue-remove="${qi}">Remove</button></span></div>`}).join("")
    :'<p class="muted">No offline bills waiting. Bills saved without internet appear here until synced. The queue is cleared on logout, so sync before logging out.</p>'}
   <div class="toolbar"><button class="btn gold" id="syncBtn">Sync Offline Queue (${queue.length})</button></div></div>
-  <div class="card" style="margin-top:16px"><h3>Backup & Restore</h3><p class="muted">Download a full compressed backup file and keep it in the owner's Google Drive. Backup is owner-only. Live restore is developer-assisted to protect shop data.</p>
-  <div class="toolbar"><button class="btn" id="backupBtn" ${owner?"":"disabled title=\"Owner only\""}>Download Backup (JSON)${owner?"":" — Owner Only"}</button>
+  <div class="card" style="margin-top:16px"><h3>Backup & Restore</h3>
+  <p class="muted">Automatic daily backup: on the first owner login each day, a full snapshot is saved in this browser (last 7 kept). Download it and keep it in the owner's Google Drive — a browser snapshot alone is not a safe backup. Server-side daily snapshot runs after database/07_backup_history.sql is applied. Backup is owner-only. Live restore is developer-assisted to protect shop data.</p>
+  <div id="backupStatus" class="muted small">${(()=>{const log=backupLog();const last=log.find(x=>x.ok);
+    return last?"Last backup: "+esc(fmtDateTimeIST(last.at))+" IST · "+esc(last.source||"manual")+" · "+(last.rows||0)+" rows"+(last.warnings?" · "+last.warnings+" warning(s)":""):"No backup yet on this browser."})()}</div>
+  ${backupLog().length?`<div class="table-wrap"><table><tr><th>Backup time (IST)</th><th>Type</th><th>Result</th><th>Rows</th></tr>
+  ${backupLog().slice(0,7).map(x=>`<tr><td>${esc(fmtDateTimeIST(x.at))}</td><td>${esc(x.source||"manual")}</td><td>${x.ok?"Saved in this browser":"FAILED — "+esc(x.error||"")}</td><td>${x.rows||0}</td></tr>`).join("")}</table></div>`:""}
+  <div class="toolbar"><button class="btn gold" id="backupBtn" ${owner?"":"disabled title=\"Owner only\""}>Download Backup Now${owner?"":" — Owner Only"}</button>
+  <button class="btn" id="backupLatestBtn">Download Latest Auto Backup</button>
   <label class="btn">Restore Backup<input id="restoreFile" type="file" accept="application/json,.gz" hidden></label>
+  <button class="btn gold" id="excelBtn">Export Bills + Customers (Excel)</button>
   <button class="btn" id="csvBtn">Export Bills CSV</button>
-  <button class="btn" id="gstCsvBtn">Export GST CSV</button></div></div>
+  <button class="btn" id="gstCsvBtn">Export GST CSV</button></div>
+  <p class="muted small">Excel export includes ALL bills and customers (not only the latest ${LIM.pageSize} loaded), in two sheets: Bills and Customers with khata balance.</p></div>
+  <div class="card" style="margin-top:16px"><h3>Bill History — edited / deleted bills</h3>
+  <p class="muted small">Who changed a bill, when, and the old value. Full old/new values are recorded by the database after database/07_backup_history.sql is applied; before that, this shows the audit trail entries.</p>
+  <div id="billHistory"><p class="muted">Loading bill history…</p></div></div>
   <h3>Day book — bills</h3>${invoiceTable([...inv].reverse().slice(0,LIM.pageSize))}
   <h3>Audit Trail (latest)</h3><div class="table-wrap"><table><tr><th>Time (IST)</th><th>By</th><th>Action</th><th>Entity</th><th>Detail</th></tr>
   ${db.audit.slice(0,30).map(a=>`<tr><td>${esc(fmtDateTimeIST(a.at))}</td><td>${esc(a.by||"—")}</td><td>${esc(a.action)}</td><td>${esc(a.entity)} ${esc(a.id||"")}</td><td>${esc(a.detail||"")}</td></tr>`).join("")||'<tr><td colspan="5">No audit entries yet.</td></tr>'}</table></div>`;
@@ -3062,63 +3298,85 @@ function viewReports(){
   $("#backupBtn").onclick=async e=>{
    if(!owner){toast("Backup is owner-only.");return}
    if(!beginButton(e.currentTarget))return;
-   let payload=db;
-   if(LIVE){
-    notice="Preparing backup…";renderAdmin();const api=window.KJ_API;
-    // All tables, all known columns. Tables without created_at order by id.
-    // A missing column (schema drift) falls back to select=* for that table.
-    const TABLES=[
-     ["profiles","id,full_name,role,created_at","created_at.asc"],
-     ["shop_settings","id,shop_name,owner_name,address,gstin,whatsapp,mobile2,rate_24k,rate_22k,rate_18k,rate_silver,rate_updated_at,updated_at,timing","id.asc"],
-     ["customers","id,name,phone,address,public_token,created_at,deleted_at","created_at.asc"],
-     ["stock_items","id,sku,name,category,purity,huid,hsn,weight_grams,qty,rate,gst_percent,making_percent,wastage_percent,cost_price,supplier,location,photo_url,photo_thumb_url,public_visible,created_at,deleted_at","created_at.asc"],
-     ["invoices","id,invoice_no,customer_id,customer_name,customer_phone,customer_address,taxable_amount,cgst_amount,sgst_amount,round_off,grand_total,amount_paid,balance_due,payment_mode,status,due_date,client_offline_id,created_by,created_at,deleted_at","created_at.asc"],
-     ["invoice_items","id,invoice_id,stock_item_id,description,hsn,qty,rate,weight_grams,purity,making_charge,making_percent,wastage_percent,wastage_charge,hallmark_charge,gst_percent,amount,huid","id.asc"],
-     ["payments","id,customer_id,invoice_id,amount,mode,note,created_by,created_at,deleted_at","created_at.asc"],
-     ["girvi","id,customer_id,customer_name,phone,item_description,packet_no,purity,weight_grams,loan_amount,interest_percent_monthly,start_date,due_date,status,created_at,deleted_at","created_at.asc"],
-     ["gold_schemes","id,customer_id,customer_name,phone,monthly_amount,months_total,months_paid,start_date,next_due_date,status,created_at,deleted_at","created_at.asc"],
-     ["karigar_jobs","id,karigar_name,work_description,purity,weight_given_grams,weight_received_grams,wastage_percent,making_amount,due_date,status,created_at,deleted_at","created_at.asc"],
-     ["orders_repairs","id,customer_id,customer_name,phone,item_description,order_type,item_weight_grams,advance_amount,estimated_amount,due_date,status,created_at,deleted_at","created_at.asc"],
-     ["estimates","id,estimate_no,customer_name,phone,total,payload,status,created_at,deleted_at","created_at.asc"],
-     ["old_gold_vouchers","id,voucher_no,customer_id,customer_name,weight_grams,rate,amount,balance,status,redeemed_invoice_id,created_at,deleted_at","created_at.asc"],
-     ["cash_book","id,entry_date,kind,amount,mode,note,created_at,deleted_at","created_at.asc"],
-     ["audit_log","id,actor,action,entity,entity_id,detail,created_at","created_at.asc"]];
-    const exportAll=async(table,select,order)=>{
-     const rows=[];let sel=select;
-     for(let offset=0;;offset+=LIM.pageSize){
-      let page;
-      try{page=await api.list(table,{select:sel,order,offset,limit:LIM.pageSize})}
-      catch(e){if(sel==="*")throw e;sel="*";offset-=LIM.pageSize;continue}
-      rows.push.apply(rows,page||[]);
-      if(!page||page.length<LIM.pageSize)break;
-      if(rows.length>=20000)return {rows,truncated:true};
-     }
-     return {rows,truncated:false};
-    };
-    try{
-     payload={exportedAt:new Date().toISOString(),shop:SHOP.name,tables:{},warnings:[]};
-     for(const [table,select,order] of TABLES){
-      try{
-       const out=await exportAll(table,select,order);
-       payload.tables[table]=out.rows;
-       payload[table]=out.rows;
-       if(out.truncated)payload.warnings.push(table+" truncated at 20000 rows — export in parts.");
-      }catch(err){payload.tables[table]=[];payload[table]=[];
-       payload.warnings.push(table+" could not be exported: "+err.message)}
-     }
-     const failed=payload.warnings.length;
-     notice=failed?"Backup downloaded with warnings: "+payload.warnings.join(" "):"Backup downloaded (all tables).";
-     if(failed)toast("Backup has warnings — check the file before relying on it");
-    }catch(err){notice="Error: Backup failed ("+err.message+").";renderAdmin();return}
+   try{
+    notice="Preparing backup…";noticeKind="success";renderAdmin();
+    const payload=await buildBackupPayload();
+    const meta=await saveBackupSnapshot(payload,"manual");
+    await downloadBackupPayload(payload);
+    audit("export","backup","json-gzip","backup downloaded, "+meta.rows+" rows");
+    notice=meta.warnings.length
+     ?"Error: Backup downloaded WITH WARNINGS — do not rely on it until fixed: "+meta.warnings.join(" ")
+     :"Backup downloaded (all tables, "+meta.rows+" rows). Keep this file in Google Drive.";
+    noticeKind=meta.warnings.length?"error":"success";
+   }catch(err){
+    addBackupLog({at:new Date().toISOString(),source:"manual",ok:false,error:err.message});
+    notice="Error: Backup FAILED — nothing was downloaded ("+err.message+"). Check internet and try again.";
+    noticeKind="error";
    }
-   const raw=JSON.stringify(payload);
-   audit("export","backup","json-gzip","backup exported");
-   if(window.CompressionStream){try{const stream=new Blob([raw]).stream().pipeThrough(new CompressionStream("gzip"));
-    const blob=await new Response(stream).blob();
-    const a=document.createElement("a");a.href=URL.createObjectURL(blob);
-    a.download="kanhaiya-jewellers-backup-"+today()+".json.gz";a.click();
-    setTimeout(()=>URL.revokeObjectURL(a.href),1000);renderAdmin();return}catch(e){}}
-   download("kanhaiya-jewellers-backup-"+today()+".json",raw,"application/json");renderAdmin()};
+   renderAdmin()};
+  const latestBtn=$("#backupLatestBtn");
+  if(latestBtn)latestBtn.onclick=async e=>{
+   if(!beginButton(e.currentTarget))return;
+   try{
+    const snap=await latestBackupSnapshot();
+    if(!snap){notice="Error: No automatic backup snapshot found in this browser yet. Tap Download Backup Now.";noticeKind="error";renderAdmin();return}
+    await downloadBackupPayload(JSON.parse(snap.raw));
+    notice="Latest backup snapshot downloaded ("+fmtDateTimeIST(snap.at)+" IST). Keep it in Google Drive.";
+    noticeKind="success";
+   }catch(err){notice="Error: Could not download the backup snapshot ("+err.message+").";noticeKind="error"}
+   renderAdmin()};
+  const excelBtn=$("#excelBtn");
+  if(excelBtn)excelBtn.onclick=async e=>{
+   if(!beginButton(e.currentTarget))return;
+   try{
+    const out=await exportBillsCustomersExcel();
+    audit("export","excel",String(out.bills),"bills+customers Excel exported: "+out.bills+" bills, "+out.customers+" customers");
+    notice="Excel file downloaded: "+out.bills+" bill(s) and "+out.customers+" customer(s), all rows.";
+    noticeKind="success";
+   }catch(err){
+    notice="Error: Excel export FAILED — no file was downloaded ("+err.message+"). Check internet and try again.";
+    noticeKind="error";
+   }
+   renderAdmin()};
+  // Bill history: bill_history table (SQL 07) first, audit_log fallback.
+  (async()=>{
+   const box=$("#billHistory");if(!box)return;
+   const fmtVal=v=>v==null?"—":(typeof v==="object"?JSON.stringify(v):String(v));
+   const renderRows=rows=>{
+    if(!rows.length){box.innerHTML='<p class="muted">No bill edits or deletions recorded yet.</p>';return}
+    box.innerHTML=`<div class="table-wrap"><table><tr><th>Time (IST)</th><th>By</th><th>Action</th><th>Bill</th><th>Old value → New value</th></tr>
+    ${rows.map(r=>`<tr><td>${esc(fmtDateTimeIST(r.at))}</td><td>${esc(r.by||"—")}</td>
+     <td>${esc(r.action)}</td><td>${esc(r.bill||"—")}</td>
+     <td>${esc(r.summary||"")}${r.oldRow||r.newRow?`<details><summary>Full old / new values</summary>
+      <pre class="small" style="white-space:pre-wrap;max-width:520px">OLD: ${esc(fmtVal(r.oldRow))}\nNEW: ${esc(fmtVal(r.newRow))}</pre></details>`:""}</td></tr>`).join("")}</table></div>`;
+   };
+   if(!LIVE){
+    renderRows(db.audit.filter(a=>/invoice/.test(a.entity||"")).slice(0,50)
+     .map(a=>({at:a.at,by:a.by,action:a.action,bill:a.id,summary:a.detail})));
+    return;
+   }
+   try{
+    const rows=await window.KJ_API.list("bill_history",
+     {select:"id,invoice_no,action,actor_name,old_row,new_row,changed,created_at",
+      order:"created_at.desc",limit:LIM.pageSize});
+    renderRows((rows||[]).map(r=>{
+     const o=r.old_row||{},n=r.new_row||{};
+     const bits=[];
+     if(o.grand_total!=null||n.grand_total!=null)bits.push("Total "+inr(num(o.grand_total))+" → "+inr(num(n.grand_total)));
+     if(o.amount_paid!=null||n.amount_paid!=null)bits.push("Paid "+inr(num(o.amount_paid))+" → "+inr(num(n.amount_paid)));
+     if(o.deleted_at!==n.deleted_at)bits.push(n.deleted_at?"Bill deleted":"Bill restored");
+     if(Array.isArray(r.changed)&&r.changed.length)bits.push("Changed: "+r.changed.join(", "));
+     return {at:r.created_at,by:r.actor_name||"",action:r.action,bill:r.invoice_no,
+      summary:bits.join(" · "),oldRow:r.old_row,newRow:r.new_row};
+    }));
+   }catch(e){
+    // SQL 07 not applied yet — audit trail fallback, clearly labelled.
+    const rows=db.audit.filter(a=>/invoice/.test(a.entity||"")).slice(0,50)
+     .map(a=>({at:a.at,by:a.by,action:a.action,bill:a.id,
+      summary:(a.detail||"")+" (audit trail only — apply database/07_backup_history.sql for full old values)"}));
+    renderRows(rows);
+   }
+  })();
   const csv=rows=>rows.map(r=>r.map(x=>`"${String(csvCell(x)??"").replaceAll('"','""')}"`).join(",")).join("\n");
   $("#csvBtn").onclick=()=>{const rows=[["Bill No","Date","Customer","Mobile","Taxable","CGST","SGST","Total","Paid","Balance"],
     ...inv.map(i=>[i.no,i.date,i.customerName,i.phone||"",i.taxable,i.cgst,i.sgst,i.total,i.paid,Math.max(0,fin(i.total)-fin(i.paid))])];
@@ -3134,7 +3392,13 @@ function viewReports(){
    }else text=await file.text();
    const restored=JSON.parse(text);
    const data=restored.tables?{customers:restored.tables.customers,invoices:restored.tables.invoices}:restored;
-   if(!data.customers||!data.invoices)throw new Error("bad backup");db=restored.customers?restored:{...emptyDb(),customers:data.customers,invoices:data.invoices};save();audit("restore","database","json");notice="Backup restored successfully."}catch(err){notice="Error: This backup file is not valid."}renderAdmin()};
+   if(!Array.isArray(data.customers)||!Array.isArray(data.invoices))throw new Error("This file does not contain customers and invoices tables.");
+   const before={c:db.customers.length,i:db.invoices.length};
+   db=restored.db?{...emptyDb(),...restored.db}:restored.customers?restored:{...emptyDb(),customers:data.customers,invoices:data.invoices};
+   if(!Array.isArray(db.customers)||!Array.isArray(db.invoices))throw new Error("Restored data is incomplete — nothing was changed.");
+   save();audit("restore","database","json");
+   notice="Backup restored on this device: "+db.customers.length+" customer(s), "+db.invoices.length+" bill(s) (was "+before.c+" / "+before.i+").";
+   noticeKind="success"}catch(err){notice="Error: Restore FAILED — current data was not changed. "+err.message;noticeKind="error"}renderAdmin()};
  };
  render();
  ensureReportItems();
