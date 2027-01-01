@@ -1606,10 +1606,10 @@ function renderMustChangePassword(){
   }catch(err){fail(err.message||"Password could not be saved. Please try again.")}
  };
 }
-const TABS=[["dashboard","Dashboard"],["billing","Billing"],["stock","Stock & Tags"],["customers","Customers / Khata"],["alerts","Alerts & WhatsApp"],["girvi","Girvi"],["scheme","Gold Scheme"],["karigar","Karigar"],["orders","Orders / Repair"],["cashbook","Cash Book"],["reports","Reports"],["portfolio","Portfolio Manager"],["settings","Settings"]];
+const TABS=[["dashboard","Dashboard"],["billing","Billing"],["stock","Stock & Tags"],["customers","Customers / Khata"],["alerts","Alerts & WhatsApp"],["girvi","Girvi"],["scheme","Gold Scheme"],["karigar","Karigar"],["orders","Orders / Repair"],["cashbook","Cash Book"],["reports","Reports"],["portfolio","Portfolio Manager"],["access","Access Control"],["settings","Settings"]];
 // Reports (backup/exports/audit) and Settings are owner-only in the UI
 // too, not just disabled buttons inside them.
-const OWNER_TABS=["reports","settings"];
+const OWNER_TABS=["reports","access","settings"];
 const visibleTabs=()=>TABS.filter(t=>!OWNER_TABS.includes(t[0])||(session&&session.role==="owner"));
 // ---- Premium dashboard loading skeleton ----
 // Shown while a stored session is restored / shop data loads on refresh,
@@ -1745,7 +1745,7 @@ function renderAdmin(){
   return;
  }
  if(session.mustChange){renderMustChangePassword();return}
- const views={dashboard:viewDashboard,billing:viewBilling,stock:viewStock,customers:viewCustomers,girvi:()=>viewSimple("girvi"),scheme:()=>viewSimple("scheme"),karigar:()=>viewSimple("karigar"),orders:()=>viewSimple("orders"),alerts:viewAlerts,cashbook:viewCashbook,reports:viewReports,portfolio:viewPortfolio,settings:viewSettings};
+ const views={dashboard:viewDashboard,billing:viewBilling,stock:viewStock,customers:viewCustomers,girvi:()=>viewSimple("girvi"),scheme:()=>viewSimple("scheme"),karigar:()=>viewSimple("karigar"),orders:()=>viewSimple("orders"),alerts:viewAlerts,cashbook:viewCashbook,reports:viewReports,portfolio:viewPortfolio,access:viewAccess,settings:viewSettings};
  if(OWNER_TABS.includes(adminTab)&&session.role!=="owner")adminTab="dashboard";
  $("#app").innerHTML=`<div class="mobile-tabs">${visibleTabs().map(t=>`<button data-tab="${t[0]}" class="${adminTab===t[0]?"active":""}">${t[1]}</button>`).join("")}<button id="logoutM">${passRec?"Lock":"Logout"}</button></div>
  <div class="admin-shell"><aside class="sidebar">${brandBlock()}
@@ -3791,10 +3791,19 @@ function viewSettings(){
    audit("update","password",session.role,"own password changed");
    notice="Your password has been changed. Use the new password from next login.";noticeKind="success";renderAdmin();
   }catch(err){notice="Error: "+(err.message||"Password could not be changed.");renderAdmin()}};
+ loadAccessIntoBox();
+}
+function loadAccessIntoBox(){
  if(accessData&&DEMO)renderAccessControl();
  else loadAccessData().then(d=>{accessData=d;renderAccessControl()}).catch(()=>{
   const box=$("#accessControlBox");
   if(box)box.innerHTML='<p class="muted">Access details could not load. Refresh the page to try again.</p>'});
+}
+function viewAccess(){
+ if(!session||session.role!=="owner"){$("#adminView").innerHTML=head("Access Control","Access Control is owner-only.","Access Control");return}
+ $("#adminView").innerHTML=head("Access Control — Who is logging in","Approve or reject new registration requests, see every user, login activity and devices, reset any password, force logout, or remove access completely. Nobody gets shop access without your approval.","Access Control")+
+ `<div class="card"><div id="accessControlBox"><p class="muted">Loading access details…</p></div></div>`;
+ loadAccessIntoBox();
 }
 function route(){
  notice="";noticeKind="error";
