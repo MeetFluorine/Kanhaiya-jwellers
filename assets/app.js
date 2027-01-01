@@ -3581,7 +3581,7 @@ function accessDemoData(){
 async function loadAccessData(){
  if(DEMO)return accessDemoData();
  const api=window.KJ_API;
- const [users,activity,devices,codes]=await Promise.allSettled([
+ const [users,activity,devices,requests]=await Promise.allSettled([
   api.list("profiles",{select:"id,full_name,role,email,mobile,last_login_at,last_device",order:"created_at.asc",limit:50}),
   api.list("login_activity",{select:"email,event,device,created_at",order:"created_at.desc",limit:50}),
   api.list("user_devices",{select:"user_id,device_label,last_seen_at",order:"last_seen_at.desc",limit:50}),
