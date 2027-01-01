@@ -180,6 +180,9 @@ let session=DEMO?JSON.parse(sessionStorage.getItem("kj_session")||"null"):null;
 let adminLoaded=false, adminLoading=false, adminLoadError="", adminLoadWarnings=[];
 let adminTab="dashboard", notice="", noticeKind="error";
 let recoveryTokens=null, recoveryError="";
+let regState=null; // {name,mobile,email,code,role} during registration
+try{regState=JSON.parse(sessionStorage.getItem("kj_reg_state")||"null")}catch(e){}
+let accessData=null; // Access Control cache (owner settings)
 let billDraftDirty=false;
 let flushBillDraft=null; // set by Billing view: save draft immediately
 // ---- Login: mobile-or-email ID + same-browser passcode quick unlock ----
@@ -1449,7 +1452,7 @@ function renderRecovery(){
    recoveryTokens=null;
    const prof=await window.KJ_API.myProfile();
    if(!prof){await window.KJ_API.signOut();notice="Password updated. Please login with your new password.";noticeKind="success";renderAdmin();return}
-   session={name:prof.full_name,role:prof.role};markFullAuth();notice="Password updated successfully.";noticeKind="success";
+   session={name:prof.full_name,role:prof.role,mustChange:!!prof.must_change_password};markFullAuth();notice="Password updated successfully.";noticeKind="success";
    audit("login","admin",session.role);await startAdminLoad(false);
   }catch(err){
    notice=(err.message||"Password could not be updated.")+" Request a new reset link from the login page if this link has expired.";
@@ -1467,7 +1470,7 @@ async function sendPasswordReset(email){
 function bindForgotForm(){
  const back=$("#backLogin");if(back)back.onclick=()=>{recoveryError="";notice="";noticeKind="error";renderAdmin()};
  $("#forgotForm").onsubmit=async e=>{e.preventDefault();if(!beginSubmit(e.target))return;const f=new FormData(e.target);
-  const rawId=String(f.get("email")||"").trim();const email=loginEmailFor(rawId);
+  const rawId=String(f.get("email")||"").trim();const email=await resolveLoginEmail(rawId);
   if(!email){notice="This mobile / email is not registered for shop login. Enter the shop mobile number or login email to get the reset link.";noticeKind="error";renderForgot(rawId);return}
   const btn=e.target.querySelector("button");btn.disabled=true;btn.textContent="Sending…";
   try{
@@ -1484,6 +1487,124 @@ function renderForgot(prefill){
  <div class="field"><label>Mobile / Email</label><div class="input-wrap"><span class="input-ic">${icon("mail")}</span><input name="email" required autocomplete="username" value="${esc(prefill||"")}" placeholder="Enter mobile number or email"></div></div>
  <div class="actions"><button class="btn gold login-btn">Send Reset Link</button></div><a class="login-back" href="#/admin" id="backLogin">← Back to Login</a><div class="hidden"></div></form></main>`;
  bindForgotForm();
+}
+// ---- Registration approval & Access Control ----
+// Final flow: owner handover = shop number + dummy temporary
+// password; first login forces Change Your Password + passcode.
+// Anyone can submit a registration request; it stays PENDING until
+// the owner approves in Access Control. Pending/rejected = no
+// profile row = RLS shows no shop data. No OTP, no setup code.
+function deviceLabel(){
+ const ua=navigator.userAgent||"";
+ const os=/Android/i.test(ua)?"Android":/iPhone|iPad/i.test(ua)?"iPhone/iPad":/Windows/i.test(ua)?"Windows":/Mac/i.test(ua)?"Mac":"Device";
+ const br=/Edg\//i.test(ua)?"Edge":/Chrome\//i.test(ua)?"Chrome":/Safari\//i.test(ua)?"Safari":/Firefox\//i.test(ua)?"Firefox":"Browser";
+ return os+" · "+br;
+}
+function deviceHash(){
+ let id=localStorage.getItem("kj_device_id");
+ if(!id){id=newUuid();try{localStorage.setItem("kj_device_id",id)}catch(e){}}
+ return id;
+}
+async function recordLoginActivity(){
+ if(!LIVE||!window.KJ_API.rpc)return;
+ try{await window.KJ_API.rpc("record_login",{p_device_hash:deviceHash(),p_device_label:deviceLabel()})}catch(e){/* never block login */}
+}
+function logFailedLogin(email){
+ if(!LIVE||!email||!window.KJ_API.rpc)return;
+ window.KJ_API.rpc("log_failed_login",{p_email:email,p_device:deviceLabel()}).catch(()=>{});
+}
+// Login ID resolution: config map first (works before SQL 08), then
+// server lookup by profile mobile/email (approved owner/staff only).
+async function resolveLoginEmail(input){
+ const known=loginEmailFor(input);
+ if(known)return known;
+ if(LIVE&&window.KJ_API.rpc){
+  try{const r=await window.KJ_API.rpc("resolve_login_email",{p_id:String(input||"").trim()});
+   if(r&&typeof r==="string")return r}catch(e){/* SQL 08 not run yet */}
+ }
+ return null;
+}
+function renderRegister(){
+ const pre=regState||{};
+ if(pre.step==="pending"){
+  $("#app").innerHTML=`<main class="login-wrap"><div class="login">${loginHead("Request sent for approval","Your registration request has gone to the shop owner. Login will work only after the owner approves your access.")}
+  <div class="notice success">Name: ${esc(pre.name||"")} · Mobile: ${esc(pre.mobile||"")} · Email: ${esc(pre.email||"")}</div>
+  <p class="muted" style="font-size:13px">Please ask the owner to approve from Settings → Access Control. Till then, no shop data can be opened with this login.</p>
+  <div class="actions"><a class="btn gold login-btn" href="#/admin">Go to Login</a></div>
+  <a class="login-back" href="#/register" id="regAgain">← Register another person</a>
+  <p class="login-secure">${icon("shield")} Owner approval required · Secure shop login</p></div></main>`;
+  $("#regAgain").onclick=e=>{e.preventDefault();regState=null;saveRegState();notice="";renderRegister()};
+  return;
+ }
+ $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="registerForm">${loginHead("Register for Shop Access","Fill your details. Your request will go to the shop owner for approval. Login starts only after approval.")}
+ ${notice?`<div class="notice ${noticeKind}">${esc(notice)}</div>`:""}
+ <div class="field"><label>Full Name</label><div class="input-wrap"><span class="input-ic">${icon("customers")}</span><input name="name" required autocomplete="name" value="${esc(pre.name||"")}" placeholder="Your full name"></div></div>
+ <div class="field"><label>Mobile Number</label><div class="input-wrap"><span class="input-ic">${icon("phone")}</span><input name="mobile" required inputmode="numeric" autocomplete="tel" maxlength="13" value="${esc(pre.mobile||"")}" placeholder="10-digit mobile number"></div></div>
+ <div class="field"><label>Email</label><div class="input-wrap"><span class="input-ic">${icon("mail")}</span><input name="email" type="email" required autocomplete="email" value="${esc(pre.email||"")}" placeholder="Your email address"></div></div>
+ <div class="field"><label>Set Password</label><div class="input-wrap pass-wrap"><span class="input-ic">${icon("lock")}</span><input name="pass" type="password" required minlength="10" autocomplete="new-password" placeholder="At least 10 characters">${eyeBtn()}</div></div>
+ <div class="field"><label>Confirm Password</label><div class="input-wrap pass-wrap"><span class="input-ic">${icon("lock")}</span><input name="pass2" type="password" required minlength="10" autocomplete="new-password" placeholder="Type password again">${eyeBtn()}</div></div>
+ <p class="muted" style="font-size:13px">After owner approval, login with your mobile number or email and this password.</p>
+ <div class="actions"><button class="btn gold login-btn">Send Request to Owner</button></div>
+ <a class="login-back" href="#/admin">← Already approved? Login</a>
+ <p class="login-secure">${icon("shield")} Owner approval required · Only owner &amp; staff</p></form></main>`;
+ bindEyes($("#registerForm"));enhanceLabels($("#registerForm"));
+ $("#registerForm").onsubmit=async e=>{e.preventDefault();if(!beginSubmit(e.target))return;
+  const f=new FormData(e.target);
+  const name=String(f.get("name")||"").trim(),mobile=phone10(f.get("mobile")),
+   email=String(f.get("email")||"").trim().toLowerCase(),
+   pass=String(f.get("pass")||""),pass2=String(f.get("pass2")||"");
+  const fail=m=>{notice=m;noticeKind="error";regState={name,mobile,email};saveRegState();renderRegister()};
+  if(!name)return fail("Enter your full name.");
+  if(!validMobile(mobile))return fail("Enter a valid 10-digit mobile number.");
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return fail("Enter a valid email address.");
+  if(pass.length<10)return fail("Password must be at least 10 characters.");
+  if(pass!==pass2)return fail("Both passwords do not match. Please type again.");
+  const btn=e.target.querySelector("button");btn.disabled=true;btn.textContent="Sending request…";
+  try{
+   if(LIVE)await window.KJ_API.kjAccess({action:"register_request",name,mobile,email,password:pass},false);
+   else if(!DEMO)throw new Error("Registration is not available right now. Please check the internet connection.");
+   regState={name,mobile,email,step:"pending"};saveRegState();
+   notice="";renderRegister();
+  }catch(err){fail(err.message||"Registration request could not be sent. Please try again.")}
+ };
+}
+function saveRegState(){try{regState?sessionStorage.setItem("kj_reg_state",JSON.stringify(regState)):sessionStorage.removeItem("kj_reg_state")}catch(e){}}
+// First login with dummy temporary password: Change Your Password
+// popup-screen + quick-unlock passcode. Admin stays blocked till done.
+function renderMustChangePassword(){
+ $("#app").innerHTML=`<main class="login-wrap"><form class="login" id="mustChangeForm">${loginHead("Change Your Password","Welcome, "+(session?session.name:"")+". This is your first login with a temporary password. Set your own password and a quick-unlock passcode — after this, the account is fully yours.")}
+ ${notice?`<div class="notice ${noticeKind}">${esc(notice)}</div>`:""}
+ <div class="field"><label>New Password</label><div class="input-wrap pass-wrap"><span class="input-ic">${icon("lock")}</span><input name="pass" type="password" required minlength="10" autocomplete="new-password" placeholder="At least 10 characters">${eyeBtn()}</div></div>
+ <div class="field"><label>Confirm New Password</label><div class="input-wrap pass-wrap"><span class="input-ic">${icon("lock")}</span><input name="pass2" type="password" required minlength="10" autocomplete="new-password" placeholder="Type password again">${eyeBtn()}</div></div>
+ <div class="field"><label>Quick-Unlock Passcode (6 digits, this phone/computer)</label><input name="pin" type="password" inputmode="numeric" pattern="[0-9]*" minlength="6" maxlength="6" autocomplete="off" placeholder="6 digits" required></div>
+ <div class="field"><label>Confirm Passcode</label><input name="pin2" type="password" inputmode="numeric" pattern="[0-9]*" minlength="6" maxlength="6" autocomplete="off" placeholder="Type passcode again" required></div>
+ <p class="muted" style="font-size:13px">Do not use 123456 or your birth year. The temporary password will stop working after this.</p>
+ <div class="actions"><button class="btn gold login-btn">Save Password &amp; Open Admin Panel</button></div>
+ <p class="login-secure">${icon("shield")} Your account, your password · Only owner &amp; staff</p></form></main>`;
+ bindEyes($("#mustChangeForm"));enhanceLabels($("#mustChangeForm"));
+ $("#mustChangeForm").onsubmit=async e=>{e.preventDefault();if(!beginSubmit(e.target))return;
+  const f=new FormData(e.target);
+  const pass=String(f.get("pass")||""),pass2=String(f.get("pass2")||""),
+   pin=devDigits(f.get("pin")).replace(/\D/g,""),pin2=devDigits(f.get("pin2")).replace(/\D/g,"");
+  const fail=m=>{notice=m;noticeKind="error";renderMustChangePassword()};
+  if(pass.length<10)return fail("Password must be at least 10 characters.");
+  if(pass!==pass2)return fail("Both passwords do not match. Please type again.");
+  if(!/^\d{6}$/.test(pin))return fail("Passcode must be exactly 6 digits.");
+  if(pin!==pin2)return fail("Both passcodes do not match. Please type again.");
+  if(["123456","654321","000000","111111"].includes(pin))return fail("This passcode is too easy to guess. Choose another 6-digit passcode.");
+  const btn=e.target.querySelector("button");btn.disabled=true;btn.textContent="Saving…";
+  try{
+   if(LIVE){
+    await window.KJ_API.changeOwnPassword(pass);
+    await window.KJ_API.rpc("clear_must_change_password",{});
+   }
+   if(session)session.mustChange=false;
+   await setPasscode(pin);
+   audit("update","password",session?session.role:"","first-login password changed + passcode set");
+   notice="Password and passcode set. Welcome to your admin panel.";noticeKind="success";
+   if(LIVE)await startAdminLoad(false);else renderAdmin();
+  }catch(err){fail(err.message||"Password could not be saved. Please try again.")}
+ };
 }
 const TABS=[["dashboard","Dashboard"],["billing","Billing"],["stock","Stock & Tags"],["customers","Customers / Khata"],["alerts","Alerts & WhatsApp"],["girvi","Girvi"],["scheme","Gold Scheme"],["karigar","Karigar"],["orders","Orders / Repair"],["cashbook","Cash Book"],["reports","Reports"],["portfolio","Portfolio Manager"],["settings","Settings"]];
 // Reports (backup/exports/audit) and Settings are owner-only in the UI
@@ -1537,7 +1658,7 @@ async function startAdminLoad(restore){
    await window.KJ_API.refreshIfNeeded();
    const prof=await window.KJ_API.myProfile();
    if(!prof)throw new Error("This login has no shop profile. Ask the owner to add your role.");
-   session={name:prof.full_name,role:prof.role};
+   session={name:prof.full_name,role:prof.role,mustChange:!!prof.must_change_password};
   }
   // Watchdog: even if a promise never settles, the skeleton ends and the
   // Retry screen shows. The underlying load keeps running and, if it
@@ -1548,7 +1669,7 @@ async function startAdminLoad(restore){
   if(e&&e.status===401&&await forceRefreshSession()){
    try{
     const prof=await window.KJ_API.myProfile();
-    if(prof){session={name:prof.full_name,role:prof.role};await loadAdminData();e=null}
+    if(prof){session={name:prof.full_name,role:prof.role,mustChange:!!prof.must_change_password};await loadAdminData();e=null}
    }catch(e2){e=e2}
   }
   if(!e){/* recovered after refresh */}
@@ -1594,24 +1715,36 @@ function renderAdmin(){
   <div class="field"><label>Password</label><div class="input-wrap pass-wrap"><span class="input-ic">${icon("lock")}</span><input name="pass" type="password" required autocomplete="current-password" placeholder="Enter password">${eyeBtn()}</div></div>
   ${LIVE?`<div class="forgot-row"><a href="#/admin" id="forgotLink">Forgot password?</a></div>`:""}
   <div class="actions"><button class="btn gold login-btn">Login to Admin Panel</button></div>
+  <a class="login-back" href="#/register" style="margin-top:12px">New staff? Register for owner approval</a>
   <a class="login-back" href="#/">← Back to Store Website</a>
   <p class="login-secure">${icon("shield")} Secure shop login · Only owner &amp; staff</p></form></main>`;
   bindEyes($("#loginForm"));const fl=$("#forgotLink");if(fl)fl.onclick=e=>{e.preventDefault();notice="";noticeKind="error";
    renderForgot(String(($("#loginForm [name=user]")||{}).value||"").trim())};
   $("#loginForm").onsubmit=async e=>{e.preventDefault();if(!beginSubmit(e.target))return;const f=new FormData(e.target);
-   if(LIVE){try{const email=loginEmailFor(f.get("user"));
+   if(LIVE){let loginEmail=null;try{const email=await resolveLoginEmail(f.get("user"));loginEmail=email;
      if(!email)throw new Error("This mobile / email is not registered for shop login. Use the shop mobile number or login email.");
      await window.KJ_API.signIn(email,f.get("pass"));
      const prof=await window.KJ_API.myProfile();
-     if(!prof){await window.KJ_API.signOut();throw new Error("This login has no shop profile. Ask the owner to add your role.")}
-     session={name:prof.full_name,role:prof.role};markFullAuth();notice="";audit("login","admin",session.role);await startAdminLoad(false)}
-    catch(err){if(session&&!adminLoaded)adminLoadError=err.message||"Shop data could not be loaded.";else{notice=err.message||"Login failed.";noticeKind="error"}renderAdmin()}return}
+     if(!prof){
+      let st=null;try{st=await window.KJ_API.rpc("my_access_status",{})}catch(e){}
+      await window.KJ_API.signOut();
+      if(st&&st.status==="pending")throw new Error("Your registration is waiting for owner approval. Login will work after the owner approves from Access Control.");
+      if(st&&st.status==="rejected")throw new Error("Your access request was not approved by the owner. Please contact the shop owner.");
+      throw new Error("This login has no shop access. Register for access or ask the owner.");
+     }
+     session={name:prof.full_name,role:prof.role,mustChange:!!prof.must_change_password};markFullAuth();notice="";audit("login","admin",session.role);recordLoginActivity();
+     if(session.mustChange){renderMustChangePassword();return}
+     await startAdminLoad(false)}
+    catch(err){if(!session)logFailedLogin(loginEmail||String(f.get("user")||"").trim().toLowerCase());
+     if(session&&!adminLoaded)adminLoadError=err.message||"Shop data could not be loaded.";else{notice=err.message||"Login failed.";noticeKind="error"}renderAdmin()}return}
    if(!DEMO){notice="Shop login is not available right now. Please check the internet connection and try again.";noticeKind="error";renderAdmin();return}
    const demoUser=["owner","staff"].includes(f.get("user"))?f.get("user"):(loginEmailFor(f.get("user"))?"owner":null);
-   if(f.get("pass")!=="demo123"||!demoUser){notice="Wrong user ID or password.";renderAdmin();return}
-   session={name:demoUser==="owner"?SHOP.owner:"Shop Staff",role:demoUser};sessionStorage.setItem("kj_session",JSON.stringify(session));markFullAuth();notice="";audit("login","admin",session.role);renderAdmin()};
+   const demoTemp=f.get("pass")==="temp123";
+   if((f.get("pass")!=="demo123"&&!demoTemp)||!demoUser){notice="Wrong user ID or password.";renderAdmin();return}
+   session={name:demoUser==="owner"?SHOP.owner:"Shop Staff",role:demoUser,mustChange:demoTemp};sessionStorage.setItem("kj_session",JSON.stringify(session));markFullAuth();notice="";audit("login","admin",session.role);renderAdmin()};
   return;
  }
+ if(session.mustChange){renderMustChangePassword();return}
  const views={dashboard:viewDashboard,billing:viewBilling,stock:viewStock,customers:viewCustomers,girvi:()=>viewSimple("girvi"),scheme:()=>viewSimple("scheme"),karigar:()=>viewSimple("karigar"),orders:()=>viewSimple("orders"),alerts:viewAlerts,cashbook:viewCashbook,reports:viewReports,portfolio:viewPortfolio,settings:viewSettings};
  if(OWNER_TABS.includes(adminTab)&&session.role!=="owner")adminTab="dashboard";
  $("#app").innerHTML=`<div class="mobile-tabs">${visibleTabs().map(t=>`<button data-tab="${t[0]}" class="${adminTab===t[0]?"active":""}">${t[1]}</button>`).join("")}<button id="logoutM">${passRec?"Lock":"Logout"}</button></div>
@@ -3426,6 +3559,158 @@ function viewPortfolio(){
   x.publicVisible=next;audit("update","portfolio",x.name,next?"shown":"hidden");
   notice=x.name+(next?" is now shown on the website.":" is hidden from the website.");save();renderAdmin()});
 }
+// ---- Settings > Access Control (owner only) ----
+// Users, login activity (success/failed/new device), active devices,
+// force logout, approvals, password reset. All enforcement
+// is server-side (SQL 08 RPCs + kj-access function); this is display.
+function accessDemoData(){
+ const now=Date.now(),h=3600000;
+ return {
+  users:[
+   {id:"demo-owner",full_name:SHOP.owner,role:"owner",email:"owner@example.com",mobile:SHOP.whatsapp,last_login_at:new Date(now-h).toISOString(),last_device:"Android · Chrome"},
+   {id:"demo-staff",full_name:"Shop Staff",role:"staff",email:"staff@example.com",mobile:"9876543210",last_login_at:new Date(now-5*h).toISOString(),last_device:"Windows · Chrome"}],
+  activity:[
+   {email:"owner@example.com",event:"success",device:"Android · Chrome",created_at:new Date(now-h).toISOString()},
+   {email:"staff@example.com",event:"new_device",device:"Windows · Chrome",created_at:new Date(now-5*h).toISOString()},
+   {email:"unknown@example.com",event:"failed",device:"Android · Chrome",created_at:new Date(now-8*h).toISOString()}],
+  devices:[
+   {user_id:"demo-owner",device_label:"Android · Chrome",last_seen_at:new Date(now-h).toISOString()},
+   {user_id:"demo-staff",device_label:"Windows · Chrome",last_seen_at:new Date(now-5*h).toISOString()}],
+  requests:[{id:"demo-req",full_name:"Ramesh Kumar",mobile:"9876543211",email:"ramesh@example.com",status:"pending",created_at:new Date(now-2*h).toISOString()}]};
+}
+async function loadAccessData(){
+ if(DEMO)return accessDemoData();
+ const api=window.KJ_API;
+ const [users,activity,devices,codes]=await Promise.allSettled([
+  api.list("profiles",{select:"id,full_name,role,email,mobile,last_login_at,last_device",order:"created_at.asc",limit:50}),
+  api.list("login_activity",{select:"email,event,device,created_at",order:"created_at.desc",limit:50}),
+  api.list("user_devices",{select:"user_id,device_label,last_seen_at",order:"last_seen_at.desc",limit:50}),
+  api.list("access_requests",{select:"id,full_name,mobile,email,status,created_at",status:"eq.pending",order:"created_at.desc",limit:50})]);
+ const val=r=>r.status==="fulfilled"?(r.value||[]):[];
+ return {users:val(users),activity:val(activity),devices:val(devices),requests:val(requests),
+  unavailable:users.status!=="fulfilled"};
+}
+function accessEventLabel(e){
+ return {success:"Login success",failed:"Failed login",new_device:"New device login",
+  force_logout:"Force logout",registered:"Registration request",password_reset:"Password reset",
+  approved:"Access approved",rejected:"Access rejected"}[e]||statusLabel(e);
+}
+function renderAccessControl(){
+ const box=$("#accessControlBox");if(!box)return;
+ const d=accessData;
+ if(!d){box.innerHTML=`<p class="muted">Loading access details…</p>`;return}
+ if(d.unavailable){
+  box.innerHTML=`<p class="muted">Access Control needs the latest database update (database/08_registration_access.sql) and the kj-access function. Ask the developer to enable it. Login and billing are not affected.</p>`;return}
+ const myId=LIVE&&window.KJ_API.session()&&window.KJ_API.session().user?window.KJ_API.session().user.id:"demo-owner";
+ const userName=id=>{const u=d.users.find(x=>x.id===id);return u?u.full_name:"User"};
+ const newDeviceCount=d.activity.filter(a=>a.event==="new_device").length;
+ const failedCount=d.activity.filter(a=>a.event==="failed").length;
+ box.innerHTML=`
+ ${newDeviceCount?`<div class="notice error">⚠ ${newDeviceCount} new-device login(s) in recent activity. Check Login Activity below — if you do not recognise a device, force logout that user and reset the password.</div>`:""}
+ <h4 class="access-h">Pending approvals (${(d.requests||[]).length})</h4>
+ ${(d.requests||[]).length?`<div class="access-list">${d.requests.map(r=>`
+  <div class="access-row"><div class="grow">
+   <b>${esc(r.full_name)} <span class="access-role">pending</span></b>
+   <span>${esc(r.email)} · ${esc(r.mobile)}</span>
+   <span>Requested ${esc(fmtDateTimeIST(r.created_at))} · No data access till you approve</span>
+  </div><div class="access-btns">
+   <select data-approve-role="${esc(r.id)}" aria-label="Role for ${esc(r.full_name)}" style="width:auto;min-height:36px">
+    <option value="staff">Staff</option><option value="owner">Owner</option></select>
+   <button type="button" class="btn small gold" data-access-approve="${esc(r.id)}">Approve</button>
+   <button type="button" class="btn small danger" data-access-reject="${esc(r.id)}">Reject</button>
+  </div></div>`).join("")}</div>`
+ :`<p class="muted">No pending requests. New registrations will appear here for your approval.</p>`}
+
+ <h4 class="access-h">Who can login (${d.users.length})</h4>
+ <div class="access-list">${d.users.map(u=>`
+  <div class="access-row"><div class="grow">
+   <b>${esc(u.full_name)} <span class="access-role ${u.role}">${esc(u.role)}</span>${u.id===myId?' <span class="muted">(you)</span>':""}</b>
+   <span>${esc(u.email||"—")}${u.mobile?" · "+esc(u.mobile):""}</span>
+   <span>Last login: ${u.last_login_at?esc(fmtDateTimeIST(u.last_login_at)):"—"}${u.last_device?" · "+esc(u.last_device):""}</span>
+  </div><div class="access-btns">
+   <button type="button" class="btn small" data-access-reset="${esc(u.id)}">Reset Password</button>
+   ${u.id!==myId?`<button type="button" class="btn small" data-access-force="${esc(u.id)}">Force Logout</button>
+   <button type="button" class="btn small danger" data-access-remove="${esc(u.id)}">Remove Access</button>`:""}
+  </div>
+  <form class="access-reset-form hidden" data-reset-form="${esc(u.id)}">
+   <div class="field"><label>New password for ${esc(u.full_name)}</label>
+   <input name="newpass" type="password" minlength="10" required autocomplete="new-password" placeholder="At least 10 characters"></div>
+   <div class="toolbar"><button class="btn gold small">Set New Password</button>
+   <button type="button" class="btn small" data-reset-cancel="${esc(u.id)}">Cancel</button></div>
+   <p class="muted" style="font-size:12.5px">Tell the user the new password privately. Their old password will stop working.</p>
+  </form></div>`).join("")||`<p class="muted">No users found.</p>`}</div>
+
+ <h4 class="access-h">Login Activity ${failedCount?`(${failedCount} failed)`:""}</h4>
+ <div class="toolbar access-filters">
+  ${[["all","All"],["success","Success"],["failed","Failed"],["new_device","New Device"]].map(f=>
+   `<button type="button" class="btn small ${accessFilter===f[0]?"gold":""}" data-access-filter="${f[0]}">${f[1]}</button>`).join("")}
+ </div>
+ <div class="access-list">${d.activity.filter(a=>accessFilter==="all"||a.event===accessFilter).slice(0,30).map(a=>`
+  <div class="access-row"><div class="grow">
+   <b>${esc(accessEventLabel(a.event))}</b>
+   <span>${esc(a.email||"—")}${a.device?" · "+esc(a.device):""}</span>
+  </div><span class="muted" style="font-size:12.5px">${esc(fmtDateTimeIST(a.created_at))}</span></div>`).join("")||`<p class="muted">No activity yet.</p>`}</div>
+
+ <h4 class="access-h">Active devices / sessions</h4>
+ <div class="access-list">${d.devices.map(v=>`
+  <div class="access-row"><div class="grow">
+   <b>${esc(userName(v.user_id))}</b>
+   <span>${esc(v.device_label||"Device")} · last seen ${esc(fmtDateTimeIST(v.last_seen_at))}</span>
+  </div>${v.user_id!==myId?`<div class="access-btns"><button type="button" class="btn small" data-access-force="${esc(v.user_id)}">Force Logout</button></div>`:""}
+  </div>`).join("")||`<p class="muted">No devices recorded yet.</p>`}</div>`;
+
+ const refresh=async msg=>{accessData=await loadAccessData();if(msg){notice=msg;noticeKind="success"}renderAdmin()};
+ $$("[data-access-filter]",box).forEach(b=>b.onclick=()=>{accessFilter=b.dataset.accessFilter;renderAccessControl()});
+ $$("[data-access-reset]",box).forEach(b=>b.onclick=()=>{
+  const f=box.querySelector(`[data-reset-form="${b.dataset.accessReset}"]`);
+  if(f){f.classList.toggle("hidden");const i=f.querySelector("input");if(i&&!f.classList.contains("hidden"))i.focus()}});
+ $$("[data-reset-cancel]",box).forEach(b=>b.onclick=()=>{
+  const f=box.querySelector(`[data-reset-form="${b.dataset.resetCancel}"]`);if(f)f.classList.add("hidden")});
+ $$("[data-reset-form]",box).forEach(f=>f.onsubmit=async e=>{e.preventDefault();if(!beginSubmit(f))return;
+  const uid=f.dataset.resetForm,pass=String(new FormData(f).get("newpass")||"");
+  if(pass.length<10){toast("Password must be at least 10 characters.");releaseSubmit(f);return}
+  try{
+   if(LIVE)await window.KJ_API.kjAccess({action:"admin_reset_password",user_id:uid,new_password:pass},true);
+   await refresh("Password reset done. Tell the user the new password privately.");
+  }catch(err){notice="Error: "+(err.message||"Password could not be reset.");renderAdmin()}});
+ $$("[data-access-force]",box).forEach(b=>b.onclick=async()=>{
+  if(!await confirmDialog("Force logout?","This user will be logged out on all devices and must login again with mobile/email and password.","Force Logout"))return;
+  try{
+   if(LIVE)await window.KJ_API.rpc("force_logout_user",{p_user_id:b.dataset.accessForce});
+   audit("update","access",b.dataset.accessForce,"force logout");
+   await refresh("User logged out from all devices.");
+  }catch(err){notice="Error: "+(err.message||"Force logout failed.");renderAdmin()}});
+ $$("[data-access-remove]",box).forEach(b=>b.onclick=async()=>{
+  const u=d.users.find(x=>x.id===b.dataset.accessRemove);
+  if(!await confirmDialog("Remove access?","Remove "+(u?u.full_name:"this user")+" completely? They will not be able to see billing, stock or khata. This cannot be undone from here.","Remove Access"))return;
+  try{
+   if(LIVE)await window.KJ_API.rpc("remove_user_access",{p_user_id:b.dataset.accessRemove});
+   audit("delete","access",b.dataset.accessRemove,"access removed");
+   await refresh("Access removed.");
+  }catch(err){notice="Error: "+(err.message||"Access could not be removed.");renderAdmin()}});
+ $$("[data-access-approve]",box).forEach(b=>b.onclick=async()=>{
+  const sel=box.querySelector(`[data-approve-role="${b.dataset.accessApprove}"]`);
+  const role=sel?sel.value:"staff";
+  const r=(d.requests||[]).find(x=>x.id===b.dataset.accessApprove);
+  if(!await confirmDialog("Approve access?","Give "+(r?r.full_name:"this person")+" "+role+" access? They can then login with their mobile/email and password.","Approve"))return;
+  try{
+   if(LIVE)await window.KJ_API.rpc("approve_access_request",{p_id:b.dataset.accessApprove,p_role:role});
+   else if(accessData){accessData.requests=accessData.requests.filter(x=>x.id!==b.dataset.accessApprove);
+    if(r)accessData.users.push({id:"demo-"+r.id,full_name:r.full_name,role,email:r.email,mobile:r.mobile,last_login_at:null,last_device:""})}
+   audit("update","access",b.dataset.accessApprove,"approved as "+role);
+   if(LIVE)await refresh("Access approved. The user can login now.");else{notice="Access approved. The user can login now.";noticeKind="success";renderAdmin()}
+  }catch(err){notice="Error: "+(err.message||"Approval failed.");renderAdmin()}});
+ $$("[data-access-reject]",box).forEach(b=>b.onclick=async()=>{
+  const r=(d.requests||[]).find(x=>x.id===b.dataset.accessReject);
+  if(!await confirmDialog("Reject request?","Reject "+(r?r.full_name:"this person")+"? They will get no shop access.","Reject"))return;
+  try{
+   if(LIVE)await window.KJ_API.rpc("reject_access_request",{p_id:b.dataset.accessReject});
+   else if(accessData)accessData.requests=accessData.requests.filter(x=>x.id!==b.dataset.accessReject);
+   audit("update","access",b.dataset.accessReject,"rejected");
+   if(LIVE)await refresh("Request rejected. No access given.");else{notice="Request rejected. No access given.";noticeKind="success";renderAdmin()}
+  }catch(err){notice="Error: "+(err.message||"Reject failed.");renderAdmin()}});
+}
+let accessFilter="all";
 function viewSettings(){
  if(!session||session.role!=="owner"){$("#adminView").innerHTML=head("Shop Settings","Settings are owner-only.","Settings");return}
  const owner=session.role==="owner";
@@ -3447,6 +3732,13 @@ function viewSettings(){
  <div class="field"><label>WhatsApp</label><input name="whatsapp" value="${esc(SHOP.whatsapp)}" maxlength="13"></div>
  <div class="field"><label>Mobile 2</label><input name="mobile2" value="${esc(SHOP.mobile2)}" maxlength="13"></div></div>
  <div class="toolbar"><button class="btn gold" ${owner?"":"disabled"}>Save Shop Details</button>${owner?"":'<span class="muted">Owner only</span>'}</div></form>
+ <div class="card" style="margin-top:18px"><h3>Access Control — Who is logging in</h3>
+ <p class="muted">See every user, login activity and devices. Approve or reject new registration requests, reset any password, force logout, or remove access completely. Nobody gets shop access without your approval.</p>
+ <div id="accessControlBox"><p class="muted">Loading access details…</p></div></div>
+ <form id="ownPasswordForm" class="card" style="margin-top:18px"><h3>Change My Password</h3>
+ <div class="form"><div class="field"><label>New Password</label><input name="pass" type="password" minlength="10" required autocomplete="new-password" placeholder="At least 10 characters"></div>
+ <div class="field"><label>Confirm New Password</label><input name="pass2" type="password" minlength="10" required autocomplete="new-password" placeholder="Type again"></div></div>
+ <div class="toolbar"><button class="btn gold">Change Password</button></div></form>
  <div class="grid" style="margin-top:18px">
  <div class="card"><h3>Users & Roles</h3><p><strong>Owner:</strong> rates, reports, delete/restore, backup, settings.<br><strong>Staff:</strong> billing, stock view, customer payment, orders.</p><p class="muted">Owner and staff get separate logins with role permissions.</p></div>
  <form id="passcodeSettingsForm" class="card"><h3>Quick Unlock Passcode — Screen Lock (this browser)</h3>
@@ -3489,6 +3781,20 @@ function viewSettings(){
   audit("update","passcode",session.role,"quick-unlock removed");
   notice="Passcode removed from this browser. Full login will be needed after logout.";noticeKind="success";renderAdmin()};
  const fs=$("#fullSignOutSettings");if(fs)fs.onclick=()=>fullLogout("Signed out completely. Login with your mobile / email and password.");
+ const opf=$("#ownPasswordForm");
+ if(opf)opf.onsubmit=async e=>{e.preventDefault();if(!beginSubmit(opf))return;
+  const f=new FormData(opf),pass=String(f.get("pass")||""),pass2=String(f.get("pass2")||"");
+  if(pass.length<10){notice="Error: Password must be at least 10 characters.";renderAdmin();return}
+  if(pass!==pass2){notice="Error: Both passwords do not match.";renderAdmin();return}
+  try{
+   if(LIVE)await window.KJ_API.changeOwnPassword(pass);
+   audit("update","password",session.role,"own password changed");
+   notice="Your password has been changed. Use the new password from next login.";noticeKind="success";renderAdmin();
+  }catch(err){notice="Error: "+(err.message||"Password could not be changed.");renderAdmin()}};
+ if(accessData&&DEMO)renderAccessControl();
+ else loadAccessData().then(d=>{accessData=d;renderAccessControl()}).catch(()=>{
+  const box=$("#accessControlBox");
+  if(box)box.innerHTML='<p class="muted">Access details could not load. Refresh the page to try again.</p>'});
 }
 function route(){
  notice="";noticeKind="error";
@@ -3497,6 +3803,7 @@ function route(){
  const section=["#collections","#rates","#scheme","#visit"].includes(h)?h.slice(1):null;
  if(h.startsWith("#/c/")){const parts=h.slice(4).split("/");
   renderCustomer(decodeURIComponent(parts[0]||""),parts[1]==="invoice"?decodeURIComponent(parts.slice(2).join("/")):"")}
+ else if(h.startsWith("#/register"))renderRegister();
  else if(h.startsWith("#/admin")&&(recoveryTokens||recoveryError))renderRecovery();
  else if(h.startsWith("#/admin"))renderAdmin();
  else renderHome();

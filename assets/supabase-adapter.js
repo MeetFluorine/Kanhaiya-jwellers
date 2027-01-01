@@ -171,8 +171,10 @@
     myProfile() {
       const s = session();
       if (!s || !s.user) return Promise.resolve(null);
-      return query("profiles", { select: "id,full_name,role", id: "eq." + s.user.id, limit: 1 })
-        .then(r => (r && r[0]) || null);
+      return query("profiles", { select: "id,full_name,role,must_change_password", id: "eq." + s.user.id, limit: 1 })
+        .then(r => (r && r[0]) || null)
+        .catch(() => query("profiles", { select: "id,full_name,role", id: "eq." + s.user.id, limit: 1 })
+          .then(r => (r && r[0]) || null));
     },
     publicRates() {
       return query("public_rates", {
@@ -193,6 +195,38 @@
         entity_id: entityId ? String(entityId) : null,
         detail: detail ? { note: String(detail) } : null
       }).catch(() => { /* audit must never block billing */ });
+    },
+    // Registration approval / Access Control (database/08 +
+    // kj-access function). rpc() runs a Postgres function; approval,
+    // login activity, force logout etc. are server-enforced there.
+    rpc(name, args) {
+      return req("/rest/v1/rpc/" + name, {
+        method: "POST",
+        body: JSON.stringify(args || {})
+      });
+    },
+    // kj-access Edge Function. register_request creates a pending
+    // approval request; admin actions send the owner session token.
+    kjAccess(payload, withAuth) {
+      const s = session();
+      return req("/functions/v1/kj-access", {
+        method: "POST",
+        headers: {
+          apikey: SB.anonKey,
+          Authorization: "Bearer " + (withAuth && s && s.access_token ? s.access_token : SB.anonKey)
+        },
+        body: JSON.stringify(payload)
+      });
+    },
+    // Change own password (logged-in user).
+    changeOwnPassword(password) {
+      const s = session();
+      if (!s || !s.access_token) return Promise.reject(new Error("Please login again."));
+      return req("/auth/v1/user", {
+        method: "PUT",
+        headers: { apikey: SB.anonKey, Authorization: "Bearer " + s.access_token },
+        body: JSON.stringify({ password })
+      });
     },
     customerAccount(token) {
       return req("/functions/v1/customer-account", {
